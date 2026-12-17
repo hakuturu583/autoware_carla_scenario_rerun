@@ -78,10 +78,26 @@ export RUSTUP_TOOLCHAIN=${RUST_TOOLCHAIN}
 cd "${project}"
 # Rerun, rewritten for Emscripten, patched in for this build only.
 # The patch rewrites Cargo.lock's entries for them: put it back after.
+# A .cargo/config.toml the project already has is kept: the table is written
+# after its contents, and the file is put back as it was.
 cp Cargo.lock "${WORK}/Cargo.lock.orig"
-trap 'cp "${WORK}/Cargo.lock.orig" "${project}/Cargo.lock"; rm -f "${project}/.cargo/config.toml"; rmdir "${project}/.cargo" 2>/dev/null || true' EXIT
+base=()
+if [ -f .cargo/config.toml ]; then
+  cp .cargo/config.toml "${WORK}/config.toml.orig"
+  base=("${WORK}/config.toml.orig")
+fi
+restore() {
+  cp "${WORK}/Cargo.lock.orig" "${project}/Cargo.lock"
+  if [ ${#base[@]} -gt 0 ]; then
+    cp "${WORK}/config.toml.orig" "${project}/.cargo/config.toml"
+  else
+    rm -f "${project}/.cargo/config.toml"
+    rmdir "${project}/.cargo" 2>/dev/null || true
+  fi
+}
+trap restore EXIT
 mkdir -p .cargo
-python3 "${here}/vendor_rerun.py" "${WORK}/vendor" .cargo/config.toml >/dev/null
+python3 "${here}/vendor_rerun.py" "${WORK}/vendor" .cargo/config.toml "${base[@]}" >/dev/null
 
 # Pyodide's own flags (a side module), and mio's poll(2) selector and pipe
 # waker: Emscripten has neither epoll nor eventfd.
