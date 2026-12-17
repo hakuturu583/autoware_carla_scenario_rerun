@@ -21,13 +21,18 @@
 //! `metrics/**`) for the numbers, `Metric states` (state timeline,
 //! `metric_states/**`) for the booleans and enums.
 //!
+//! The traffic lights' labels (`LIGHT_LABELS`: each light's id and state,
+//! and its stop lines' names) start hidden in the 3D view unless asked for:
+//! at a junction they cover the scene. Each is an entity of its own, shown
+//! again by its eye in the blueprint panel.
+//!
 //! The blueprint is written with the blueprint archetypes directly: the Rust
 //! SDK's `Spatial3DView` cannot set the eye.
 
 use rerun::external::re_log_types::BlueprintActivationCommand;
 use rerun::external::re_sdk_types::blueprint::archetypes::{
-    ContainerBlueprint, EyeControls3D, PanelBlueprint, TimePanelBlueprint, ViewBlueprint,
-    ViewContents, ViewportBlueprint,
+    ContainerBlueprint, EntityBehavior, EyeControls3D, PanelBlueprint, TimePanelBlueprint,
+    ViewBlueprint, ViewContents, ViewportBlueprint,
 };
 use rerun::external::re_sdk_types::blueprint::components::{
     ColumnShare, ContainerKind, Eye3DKind, Fps, IncludedContent, PanelState, QueryExpression,
@@ -38,6 +43,11 @@ use crate::{RecordingStream, RecordingStreamBuilder};
 
 /// Where the ego's pose is (a `Transform3D`, its yaw only): the chase view's origin.
 pub const EGO_POSE: &str = "world/ego/pose";
+/// The traffic lights' labels: hidden in the 3D view unless asked for.
+pub const LIGHT_LABELS: [&str; 2] = [
+    "world/traffic_lights/tags",
+    "world/traffic_lights/stop_tags",
+];
 /// The chase eye, in the ego's frame (x forward, z up), metres.
 const EYE_POSITION: [f32; 3] = [-14.0, 0.0, 6.0];
 const EYE_TARGET: [f32; 3] = [12.0, 0.0, 1.0];
@@ -119,12 +129,25 @@ impl Builder {
         self.bp.log(path.as_str(), &container).map_err(err)?;
         Ok((bytes, path))
     }
+
+    /// Hides `entity` in the view at `view` (an `EntityBehavior` override,
+    /// where the Python SDK's `overrides=` writes it).
+    fn hide(&self, view: &str, entity: &str) -> BpResult<()> {
+        self.bp
+            .log(
+                format!("{view}/ViewContents/overrides/{entity}/visualizers"),
+                &EntityBehavior::new().with_visible(false),
+            )
+            .map_err(err)
+    }
 }
 
 /// Sends the layout into `rec`, active at once. `chase`: there is an ego to
 /// follow (`EGO_POSE` is logged); `plans`: a driver policy's plans are;
 /// `metric_series`, `metric_states`: the run computed metrics that are
-/// numbers, and that are booleans or enums.
+/// numbers, and that are booleans or enums; `light_labels`: show the
+/// traffic lights' labels (`LIGHT_LABELS`) as the recording opens.
+#[allow(clippy::too_many_arguments)]
 pub fn send(
     rec: &RecordingStream,
     application_id: &'static str,
@@ -133,6 +156,7 @@ pub fn send(
     plans: bool,
     metric_series: bool,
     metric_states: bool,
+    light_labels: bool,
 ) -> BpResult<()> {
     let (bp, storage) = RecordingStreamBuilder::new(application_id)
         .recording_id(format!("{recording_id}.blueprint"))
@@ -163,6 +187,11 @@ pub fn send(
     } else {
         b.view("3D", "World", "/", &["/world/**", "/map/**"])?
     };
+    if !light_labels {
+        for entity in LIGHT_LABELS {
+            b.hide(&scene, entity)?;
+        }
+    }
     let conditions = b.view(
         "StateTimeline",
         "Conditions",

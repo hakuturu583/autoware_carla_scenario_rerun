@@ -97,6 +97,7 @@ def convert(
     strict: bool = False,
     parser: _Parser = "serde_json",
     draw_radius_m: float | None = None,
+    traffic_light_labels: bool = False,
 ) -> Stats:
     """Convert one ``*.trajectory.jsonl`` into a Rerun recording.
 
@@ -119,6 +120,12 @@ def convert(
         draw_radius_m: Write only what comes this near the ego's whole trajectory,
             m, on the ground: the map, the traffic lights, and other actors at
             each tick. ``None``, or a log without an ego: all of it.
+        traffic_light_labels: Show the traffic lights' labels (each light's id
+            and state, and its stop lines' names) in the 3D view as the
+            recording opens. They start hidden otherwise; each is an entity
+            of its own (``world/traffic_lights/tags``,
+            ``world/traffic_lights/stop_tags``), shown again by its eye in the
+            viewer's blueprint panel.
 
     Raises:
         MalformedLineError: A line is not a record of the schema.
@@ -139,6 +146,7 @@ def convert_dir(
     strict: bool = False,
     parser: _Parser = "serde_json",
     draw_radius_m: float | None = None,
+    traffic_light_labels: bool = False,
 ) -> list[Stats | Failure]:
     """Convert every ``*.trajectory.jsonl`` under ``output_dir`` (recursively).
 
