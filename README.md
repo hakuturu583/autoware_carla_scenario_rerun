@@ -346,6 +346,11 @@ pushed `X.Y.Z` tag publishes that version. A manual run (`workflow_dispatch`)
 is a dry run: it tests, builds and checks the sdist and both wheels, and
 uploads nothing. CI builds the same manylinux wheels on every PR.
 
+Each release also builds the Pyodide wheel (`tools/pyodide/build.sh`, checked
+under Node) and attaches it to the GitHub release. It is uploaded to PyPI in a
+job of its own after the native wheels, so an index that refused its platform
+tag would not hold back the rest of the release.
+
 The first release, 0.1.0 (the version in Cargo.toml):
 
 1. merge this repository's first PR (no release label);
