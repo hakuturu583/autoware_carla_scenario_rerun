@@ -520,6 +520,37 @@ def test_recordings_open_with_their_layout(v2_log: Path, tmp_path: Path) -> None
         assert expected in text, expected
 
 
+@pytest.mark.parametrize("shown", [False, True])
+def test_the_light_labels_start_hidden_unless_asked_for(v2_log: Path, tmp_path: Path, shown: bool) -> None:
+    """The lights' labels, and their stop lines' names, are entities of their
+    own (the stop lines are still drawn without them), hidden in the 3D view
+    by an EntityBehavior override unless ``traffic_light_labels``."""
+    import subprocess
+    import sys
+
+    out = tmp_path / "v2.rrd"
+    acsr.convert(v2_log, out, traffic_light_labels=shown)
+    rerun = Path(sys.executable).with_name("rerun")
+    if not rerun.exists():
+        pytest.skip("no rerun executable beside the interpreter")
+    done = subprocess.run([str(rerun), "rrd", "print", "--verbose", str(out)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    text = done.stdout
+    assert "/world/traffic_lights/tags" in text
+    assert "/world/traffic_lights/stop_tags" in text
+    hidden = [
+        line
+        for line in text.splitlines()
+        if "ViewContents/overrides/world/traffic_lights/" in line and "/visualizers" in line
+    ]
+    if shown:
+        assert hidden == []
+    else:
+        assert any("/tags/visualizers" in line for line in hidden), text[-2000:]
+        assert any("/stop_tags/visualizers" in line for line in hidden), text[-2000:]
+        assert "EntityBehavior:visible" in text
+
+
 # ---------------------------------------------------------------------------
 # Forward compatibility: fields the schema does not define, nulls
 # ---------------------------------------------------------------------------

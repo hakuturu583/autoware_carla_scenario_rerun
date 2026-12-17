@@ -26,6 +26,7 @@
 //! | `world/traffic_lights/bulbs` | three bulbs per head (red, yellow, green), the one the state names lit |
 //! | `world/traffic_lights/tags` | each light's Lanelet2 id (else `carla <id>`) and state, written above it in the light's colour |
 //! | `world/traffic_lights/stops` | their stop-line waypoints (static `Points3D`) |
+//! | `world/traffic_lights/stop_tags` | each stop-line waypoint's light, by name (static) |
 //! | `world/traffic_lights/states` | the state changes, `TextLog` |
 //! | `conditions/<role>/<index>` | 1 while a pass/fail condition is satisfied, 0 while not (`condition` records, carried forward) |
 //! | `scenario/progress` | running, then the verdict (`StateChange`, for the state timeline view) |
@@ -128,6 +129,8 @@ pub struct Inputs<'a> {
     pub warnings: &'a [(String, String)],
     /// Write only what is this near the ego's trajectory, m; `None`: all of it.
     pub draw_radius_m: Option<f64>,
+    /// Show the traffic lights' labels as the recording opens.
+    pub traffic_light_labels: bool,
 }
 
 /// What was written.
@@ -251,6 +254,7 @@ pub fn write(out: &Path, parsed: &Parsed, inputs: &Inputs<'_>) -> RrResult<Writt
         !plans.is_empty(),
         kinds.kinds.values().any(|k| *k == MetricKind::Number),
         kinds.kinds.values().any(|k| *k != MetricKind::Number),
+        inputs.traffic_light_labels,
     )?;
     let reach = ego.zip(inputs.draw_radius_m).map(|(ego, radius)| Reach {
         ego,
@@ -868,12 +872,21 @@ fn write_lights(
             .with_show_labels(true),
     )?;
     if !stops.is_empty() {
+        // The labels are an entity of their own, so that they can be hidden
+        // (layout::LIGHT_LABELS) and the stop lines still be seen.
+        w.fixed(
+            "world/traffic_lights/stop_tags",
+            &Points3D::new(stops.iter().copied())
+                .with_colors([rgb(STOP_LINE_COLOR)])
+                .with_radii([0.05])
+                .with_labels(stop_labels)
+                .with_show_labels(true),
+        )?;
         w.fixed(
             "world/traffic_lights/stops",
             &Points3D::new(stops)
                 .with_colors([rgb(STOP_LINE_COLOR)])
-                .with_radii([0.25])
-                .with_labels(stop_labels),
+                .with_radii([0.25]),
         )?;
     }
     let total: usize = heads.iter().map(|(_, n)| n).sum();

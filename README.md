@@ -105,7 +105,8 @@ clock, the log's `t`). Coordinates are CARLA's world frame with `y` flipped
 | `metric_states/<key>` | each boolean or enum (string) metric, as states wherever it changed (`StateChange`; `(no value)` where it read nothing). A metric's kind is that of its first value but null; a value of another kind is drawn as no value, with a warning |
 | `world/traffic_lights` | the light heads, as wireframe boxes |
 | `world/traffic_lights/bulbs` | three bulbs per head, red / yellow / green top to bottom: the one the light's state names lit, the others dim |
-| `world/traffic_lights/tags` | each light's Lanelet2 id and state (`1234 Red`; `carla 77 Red` for a light the map has no element for), written above it in the light's colour |
+| `world/traffic_lights/tags` | each light's Lanelet2 id and state (`1234 Red`; `carla 77 Red` for a light the map has no element for), written above it in the light's colour; hidden in the 3D view as it opens unless `traffic_light_labels=True` (its eye in the blueprint panel shows it) |
+| `world/traffic_lights/stop_tags` | each stop-line waypoint's light, by name; hidden like `tags` |
 | `world/traffic_lights/stops`, `world/traffic_lights/states` | stop-line waypoints; state changes (`TextLog`) |
 | `conditions/<pass\|fail>/<index>` | 1 while the condition is satisfied, on every tick from its first check |
 | `scenario/progress` | the run in the state timeline view (`StateChange`): `running` from the first tick, then `PASSED` / `FAILED` at the last |

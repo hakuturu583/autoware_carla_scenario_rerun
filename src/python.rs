@@ -118,7 +118,7 @@ fn check_radius(radius: Option<f64>) -> PyResult<()> {
 
 /// Converts one trajectory log; see the stub for the parameters.
 #[pyfunction]
-#[pyo3(signature = (jsonl, out_rrd=None, *, result_json=None, map_dir=None, map_path=None, no_map=false, strict=false, parser="serde_json", draw_radius_m=None))]
+#[pyo3(signature = (jsonl, out_rrd=None, *, result_json=None, map_dir=None, map_path=None, no_map=false, strict=false, parser="serde_json", draw_radius_m=None, traffic_light_labels=false))]
 #[allow(clippy::too_many_arguments)]
 fn convert<'py>(
     py: Python<'py>,
@@ -131,6 +131,7 @@ fn convert<'py>(
     strict: bool,
     parser: &str,
     draw_radius_m: Option<f64>,
+    traffic_light_labels: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     check_radius(draw_radius_m)?;
     let options = ConvertOptions {
@@ -142,6 +143,7 @@ fn convert<'py>(
         strict,
         parser: self::parser(parser)?,
         chunk_bytes: 0,
+        traffic_light_labels,
     };
     let out = out_rrd.unwrap_or_else(|| core::default_output(&jsonl));
     let result = py.detach(|| core::convert(&jsonl, &out, &options));
@@ -153,7 +155,7 @@ fn convert<'py>(
 
 /// Converts every trajectory log under a directory; see the stub.
 #[pyfunction]
-#[pyo3(signature = (output_dir, *, jobs=None, out_dir=None, map_dir=None, no_map=false, strict=false, parser="serde_json", draw_radius_m=None))]
+#[pyo3(signature = (output_dir, *, jobs=None, out_dir=None, map_dir=None, no_map=false, strict=false, parser="serde_json", draw_radius_m=None, traffic_light_labels=false))]
 #[allow(clippy::too_many_arguments)]
 fn convert_dir<'py>(
     py: Python<'py>,
@@ -165,6 +167,7 @@ fn convert_dir<'py>(
     strict: bool,
     parser: &str,
     draw_radius_m: Option<f64>,
+    traffic_light_labels: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     check_radius(draw_radius_m)?;
     let options = ConvertOptions {
@@ -173,6 +176,7 @@ fn convert_dir<'py>(
         no_map,
         strict,
         parser: self::parser(parser)?,
+        traffic_light_labels,
         ..Default::default()
     };
     let results = py

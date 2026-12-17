@@ -95,6 +95,10 @@ pub struct ConvertOptions {
     pub chunk_bytes: usize,
     /// Write only what is this near the ego's trajectory, m; `None`: all of it.
     pub draw_radius_m: Option<f64>,
+    /// Show the traffic lights' labels (`world/traffic_lights/tags` and
+    /// `world/traffic_lights/stop_tags`) in the 3D view as it opens; else
+    /// they start hidden, a click on their eye in the blueprint panel away.
+    pub traffic_light_labels: bool,
 }
 
 /// What a conversion did.
@@ -555,6 +559,7 @@ pub fn convert(input: &Path, output: &Path, options: &ConvertOptions) -> Result<
             map: layer,
             warnings: &warnings,
             draw_radius_m: options.draw_radius_m,
+            traffic_light_labels: options.traffic_light_labels,
         },
     )
     .map_err(|message| Error::Rerun {
