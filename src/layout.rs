@@ -33,7 +33,8 @@ use rerun::external::re_sdk_types::blueprint::components::{
     ColumnShare, ContainerKind, Eye3DKind, Fps, IncludedContent, PanelState, QueryExpression,
     RootContainer, RowShare, TimelineName, ViewClass,
 };
-use rerun::{RecordingStream, RecordingStreamBuilder};
+
+use crate::{RecordingStream, RecordingStreamBuilder};
 
 /// Where the ego's pose is (a `Transform3D`, its yaw only): the chase view's origin.
 pub const EGO_POSE: &str = "world/ego/pose";

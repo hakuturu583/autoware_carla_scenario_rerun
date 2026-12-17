@@ -25,6 +25,16 @@ pub mod parse;
 pub mod rrd;
 pub mod scene;
 
+// Rerun's `RecordingStream` runs threads, which Emscripten (Pyodide) lacks:
+// there the converter writes through `stream`, on the calling thread. The
+// `threadless` feature picks it anywhere (the native tests of that path).
+#[cfg(any(target_os = "emscripten", feature = "threadless"))]
+mod stream;
+#[cfg(not(any(target_os = "emscripten", feature = "threadless")))]
+pub(crate) use rerun::{RecordingStream, RecordingStreamBuilder};
+#[cfg(any(target_os = "emscripten", feature = "threadless"))]
+pub(crate) use stream::{RecordingStream, RecordingStreamBuilder};
+
 #[cfg(feature = "python")]
 mod python;
 

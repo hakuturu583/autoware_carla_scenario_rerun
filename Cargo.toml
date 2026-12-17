@@ -21,6 +21,9 @@ crate-type = ["rlib", "cdylib"]
 default = []
 # The Python extension module (maturin turns it on, see pyproject.toml).
 python = ["dep:pyo3", "dep:pyo3-log"]
+# Write recordings on the calling thread (src/stream.rs), as on Emscripten,
+# where it is always on: for testing that path natively.
+threadless = []
 
 [dependencies]
 # Pinned exactly: an .rrd is read by a viewer of the same minor version.
