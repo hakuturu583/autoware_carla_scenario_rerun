@@ -6,3 +6,8 @@ __pycache__/
 *.rrd
 /python/autoware_carla_scenario_rerun/*.so
 .pytest_cache/
+# tools/pyodide/build.sh
+/.pyodide-work
+/.pyodide_build
+/dist-pyodide
+/tools/pyodide/node_modules
