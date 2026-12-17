@@ -32,6 +32,8 @@ jobs:
         run: cargo fmt --all --check
       - name: cargo clippy -D warnings
         run: cargo clippy --workspace --all-targets --features python -- -D warnings
+      - name: cargo clippy -D warnings (threadless, the Pyodide writer)
+        run: cargo clippy --workspace --all-targets --features python,threadless -- -D warnings
       - name: cargo test
         run: cargo test --workspace
       - name: Benchmarks compile
@@ -81,6 +83,43 @@ jobs:
         with:
           name: wheel-${{ matrix.runner }}-py${{ matrix.python }}
           path: dist/*.whl
+          retention-days: 7
+
+  pyodide:
+    # The Pyodide wheel (wasm32-unknown-emscripten, tools/pyodide/build.sh),
+    # loaded under Node and converting a log into Pyodide's filesystem.
+    name: pyodide wheel
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pyodide
+          workspaces: ". -> .pyodide-work/target"
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Build the wheel
+        run: RUST_TOOLCHAIN=stable tools/pyodide/build.sh dist-pyodide
+      - name: Convert a log under Node
+        run: |
+          set -euo pipefail
+          (cd tools/pyodide && npm install --no-audit --no-fund)
+          node tools/pyodide/smoke.mjs dist-pyodide/*.whl \
+            tests/data/v1/TrafficLightComplianceScenario-1.trajectory.jsonl \
+            "$RUNNER_TEMP/x.rrd" tests/data/maps/TestTown/lanelet2_map.osm | tee "$RUNNER_TEMP/smoke.json"
+          python3 -c "
+          import json, sys
+          s = json.load(open(sys.argv[1]))
+          assert s['ok'] and s['ticks'] == 334 and s['rrd_bytes'] > 0, s
+          print(s['wheel'], s['wheel_bytes'], 'bytes; converted in', s['convert_ms'], 'ms')" "$RUNNER_TEMP/smoke.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-pyodide
+          path: dist-pyodide/*.whl
           retention-days: 7
 
   sdist:

@@ -667,6 +667,13 @@ pub fn convert_dir(
             })
             .collect()
     };
+    // Emscripten (Pyodide) has no threads: rayon's global pool falls back to
+    // the calling thread there, a pool of `jobs` threads would fail to start.
+    #[cfg(target_os = "emscripten")]
+    let jobs: Option<usize> = {
+        let _ = jobs;
+        None
+    };
     match jobs {
         Some(n) => {
             let pool = rayon::ThreadPoolBuilder::new()

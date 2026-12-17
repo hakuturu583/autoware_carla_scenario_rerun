@@ -41,15 +41,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use rerun::{
-    Arrows3D, Boxes3D, Color, LineStrips2D, LineStrips3D, Points3D, Quaternion, RecordingStream,
-    RecordingStreamBuilder, Scalars, SeriesLines, StateChange, StateConfiguration, TextDocument,
-    TextLog, TimeColumn, Transform3D, ViewCoordinates,
+    Arrows3D, Boxes3D, Color, LineStrips2D, LineStrips3D, Points3D, Quaternion, Scalars,
+    SeriesLines, StateChange, StateConfiguration, TextDocument, TextLog, TimeColumn, Transform3D,
+    ViewCoordinates,
 };
 
 use crate::generated as g;
 use crate::map::{BoundaryKind, MapGeometry};
 use crate::parse::{LightState, Parsed, Record, Ticks};
 use crate::scene::{box_center, point32, quaternion};
+use crate::{RecordingStream, RecordingStreamBuilder};
 
 /// The application id recordings are made under (ACS's in-process recorder's).
 pub const APPLICATION_ID: &str = "autoware_carla_scenario";

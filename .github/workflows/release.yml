@@ -1,6 +1,8 @@
 # Cuts releases of autoware-carla-scenario-rerun and publishes them to PyPI:
 # an abi3 wheel per architecture (manylinux_2_28 x86_64 and aarch64, one wheel
-# for every CPython 3.10+) and the sdist.
+# for every CPython 3.10+), the sdist, and a Pyodide wheel (pyemscripten, from
+# tools/pyodide/build.sh; uploaded in a job of its own and attached to the
+# GitHub release).
 #
 # Release tags are the version, X.Y.Z (`[package] version` in Cargo.toml, which
 # maturin hands PyPI). PyPI accepts a version once, so every release bumps it,
@@ -299,6 +301,38 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "dist-wheel-${{ matrix.arch.name }}", path: dist/*.whl }
 
+  pyodide:
+    # The Pyodide wheel (tools/pyodide/build.sh), checked under Node as in CI.
+    name: wheel (pyodide)
+    needs: [resolve, verify]
+    if: always() && needs.verify.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Build the wheel
+        run: RUST_TOOLCHAIN=stable tools/pyodide/build.sh dist-pyodide
+      - name: Convert a log under Node
+        run: |
+          set -euo pipefail
+          (cd tools/pyodide && npm install --no-audit --no-fund)
+          node tools/pyodide/smoke.mjs dist-pyodide/*.whl \
+            tests/data/v1/TrafficLightComplianceScenario-1.trajectory.jsonl \
+            "$RUNNER_TEMP/x.rrd" | tee "$RUNNER_TEMP/smoke.json"
+          python3 -c "
+          import json, sys
+          s = json.load(open(sys.argv[1]))
+          assert s['ok'] and s['ticks'] == 334, s" "$RUNNER_TEMP/smoke.json"
+      - uses: actions/upload-artifact@v4
+        with: { name: dist-pyodide, path: dist-pyodide/*.whl }
+
   publish:
     name: publish to PyPI
     needs: [resolve, sdist, wheel]
@@ -324,6 +358,27 @@ jobs:
         with:
           # An existing file is an error, so a version is never "released"
           # without uploading anything; only a re-run may finish a partial upload.
+          skip-existing: ${{ github.run_attempt > 1 }}
+
+  # The Pyodide wheel goes to PyPI on its own, after the native release: an
+  # index that refused its platform tag must not hold back the wheels everyone
+  # else installs. It is attached to the GitHub release either way.
+  publish-pyodide:
+    name: publish the Pyodide wheel to PyPI
+    needs: [resolve, publish, pyodide]
+    if: >-
+      always() && needs.publish.result == 'success' &&
+      needs.pyodide.result == 'success'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write  # Trusted Publishing; no token in secrets.
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist-pyodide, path: dist }
+      - run: pipx run twine check --strict dist/*
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
           skip-existing: ${{ github.run_attempt > 1 }}
 
   # What `pip install autoware-carla-scenario-rerun` gets, on each
@@ -369,7 +424,7 @@ jobs:
   # auto-release path drafted it in `release`; a hand-cut tag gets one here.
   github-release:
     name: publish the GitHub release
-    needs: [resolve, publish]
+    needs: [resolve, publish, pyodide]
     if: always() && needs.publish.result == 'success' && needs.resolve.outputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
@@ -386,3 +441,13 @@ jobs:
           else
             gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" --generate-notes
           fi
+      # The Pyodide wheel, also on the release (a find-links index for it).
+      - if: needs.pyodide.result == 'success'
+        uses: actions/download-artifact@v4
+        with: { name: dist-pyodide, path: dist-pyodide }
+      - if: needs.pyodide.result == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: gh release upload "$TAG" --repo "$REPO" --clobber dist-pyodide/*.whl

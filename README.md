@@ -294,6 +294,7 @@ or the `viewer` extra). A newer viewer usually reads older recordings
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --features python -- -D warnings
+cargo clippy --workspace --all-targets --features python,threadless -- -D warnings
 cargo test --workspace
 cargo bench                               # ACSR_BENCH_MAP=<lanelet2_map.osm> times a real map
 cargo run --release --example convert_dir -- DIR --map-dir D --jobs N --repeat 3
@@ -314,6 +315,26 @@ toolchain:
 pip install "autoware-carla-scenario-rerun @ git+https://github.com/hakuturu583/autoware_carla_scenario_rerun"
 ```
 
+### Pyodide
+
+The converter also builds for [Pyodide](https://pyodide.org) (CPython on
+WebAssembly, `wasm32-unknown-emscripten`), where it writes `.rrd` files into
+Pyodide's virtual filesystem:
+
+```bash
+tools/pyodide/build.sh                    # -> dist-pyodide/*-cp310-abi3-pyemscripten_2026_0_wasm32.whl
+(cd tools/pyodide && npm install)
+node tools/pyodide/smoke.mjs dist-pyodide/*.whl tests/data/v1/TrafficLightComplianceScenario-1.trajectory.jsonl /tmp/x.rrd
+```
+
+Two things differ from the native build. Rerun's crates assume that
+`wasm32` means a browser through wasm-bindgen; `build.sh` copies them,
+rewritten so that Emscripten takes their native path
+(`tools/pyodide/vendor_rerun.py`), and patches them in for that build only.
+And Pyodide has no threads: there the recording is written on the calling
+thread (`src/stream.rs`, which the `threadless` feature turns on natively),
+and `convert_dir` ignores `jobs`.
+
 ## Releasing
 
 As in [typesafe_carla](https://github.com/hakuturu583/typesafe_carla): a PR
@@ -324,6 +345,11 @@ and Cargo.lock), tags it `X.Y.Z` and publishes the manylinux_2_28 abi3 wheels
 pushed `X.Y.Z` tag publishes that version. A manual run (`workflow_dispatch`)
 is a dry run: it tests, builds and checks the sdist and both wheels, and
 uploads nothing. CI builds the same manylinux wheels on every PR.
+
+Each release also builds the Pyodide wheel (`tools/pyodide/build.sh`, checked
+under Node) and attaches it to the GitHub release. It is uploaded to PyPI in a
+job of its own after the native wheels, so an index that refused its platform
+tag would not hold back the rest of the release.
 
 The first release, 0.1.0 (the version in Cargo.toml):
 

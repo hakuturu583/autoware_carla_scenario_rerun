@@ -1,0 +1,9 @@
+{
+  "name": "autoware-carla-scenario-rerun-pyodide-smoke",
+  "private": true,
+  "description": "Loads the converter's Pyodide wheel under Node and converts a log (smoke.mjs)",
+  "type": "module",
+  "dependencies": {
+    "pyodide": "314.0.8"
+  }
+}
