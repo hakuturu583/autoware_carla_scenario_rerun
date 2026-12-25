@@ -36,13 +36,14 @@
 //! | `scenario/events` | adversities, timed waypoint arrivals, collisions between other road users, walkers fallen, spawns and despawns, `TextLog` (a collision or a fall WARN) |
 //! | `result`, `result/log`, `result/passed` | the verdict |
 //! | `map/lanelet2/lane_boundaries`, `map/lanelet2/stop_lines` | the Lanelet2 map (static) |
+//! | `map/lanelet2/crosswalks` | its crosswalks, filled (`Mesh3D`, static) |
 //! | `diagnostics/...` | what the conversion skipped or could not find, `TextLog` WARN (static) |
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use rerun::{
-    Arrows3D, Boxes3D, Color, LineStrips2D, LineStrips3D, Points3D, Quaternion, Scalars,
+    Arrows3D, Boxes3D, Color, LineStrips2D, LineStrips3D, Mesh3D, Points3D, Quaternion, Scalars,
     SeriesLines, StateChange, StateConfiguration, TextDocument, TextLog, TimeColumn, Transform3D,
     ViewCoordinates,
 };
@@ -65,6 +66,8 @@ const VEHICLE_COLOR: [u8; 3] = [64, 160, 255];
 const WALKER_COLOR: [u8; 3] = [255, 200, 0];
 const DRIVEN_PATH_COLOR: [u8; 3] = [255, 128, 0];
 const STOP_LINE_COLOR: [u8; 3] = [255, 255, 255];
+/// Dimmer than the lane lines.
+const CROSSWALK_COLOR: [u8; 3] = [110, 110, 110];
 const HOUSING_COLOR: [u8; 3] = [150, 150, 150];
 /// The bulbs off: red, yellow, green, dimmed.
 const BULB_DIM: [[u8; 3]; 3] = [[70, 0, 0], [70, 56, 0], [0, 62, 0]];
@@ -1984,6 +1987,56 @@ fn write_light_states(
     Ok(())
 }
 
+/// The edges of a polygon, including the closing one.
+fn edges(polygon: &[[f64; 3]]) -> impl Iterator<Item = (&[f64; 3], &[f64; 3])> {
+    polygon.iter().zip(polygon.iter().cycle().skip(1))
+}
+
+/// Twice the signed area of a triangle on the ground: positive if it turns left.
+fn turn(a: &[f64; 3], b: &[f64; 3], c: &[f64; 3]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Whether `p` is in the triangle or on its edge, but not one of its corners.
+fn blocks([a, b, c]: [&[f64; 3]; 3], p: &[f64; 3]) -> bool {
+    let is_corner = [a, b, c].iter().any(|q| q[..2] == p[..2]);
+    !is_corner && turn(a, b, p) >= 0.0 && turn(b, c, p) >= 0.0 && turn(c, a, p) >= 0.0
+}
+
+/// Triangles (indices of corners) filling `polygon`, which may be concave: ear clipping.
+fn triangulate(polygon: &[[f64; 3]]) -> Vec<[usize; 3]> {
+    if !polygon.iter().flatten().all(|c| c.is_finite()) {
+        return Vec::new();
+    }
+    let mut corners: Vec<usize> = (0..polygon.len()).collect();
+    // Counterclockwise, so that convex corners turn left.
+    let area: f64 = edges(polygon).map(|(a, b)| turn(&polygon[0], a, b)).sum();
+    if area < 0.0 {
+        corners.reverse();
+    }
+    let mut triangles = Vec::new();
+    while corners.len() >= 3 {
+        let n = corners.len();
+        let triangle = |i: usize| [corners[(i + n - 1) % n], corners[i], corners[(i + 1) % n]];
+        let size = |i: usize| {
+            let [a, b, c] = triangle(i).map(|k| &polygon[k]);
+            turn(a, b, c)
+        };
+        // An ear can be cut off: it is flat, or convex with no other corner in it.
+        let is_ear = |&i: &usize| {
+            let points = triangle(i).map(|k| &polygon[k]);
+            size(i) == 0.0 || size(i) > 0.0 && !corners.iter().any(|&k| blocks(points, &polygon[k]))
+        };
+        // Only an outline crossing itself may have none.
+        let ear = (0..n).find(is_ear).unwrap_or(0);
+        if size(ear) > 0.0 {
+            triangles.push(triangle(ear));
+        }
+        corners.remove(ear);
+    }
+    triangles
+}
+
 fn write_map(w: &mut Writer, map: &MapLayer<'_>, reach: Option<&Reach>) -> RrResult<()> {
     let [ox, oy, oz] = map.offset;
     let place = |p: &[f64; 3]| [(p[0] - ox) as f32, (p[1] - oy) as f32, (p[2] - oz) as f32];
@@ -2025,12 +2078,34 @@ fn write_map(w: &mut Writer, map: &MapLayer<'_>, reach: Option<&Reach>) -> RrRes
                 .with_radii([0.15]),
         )?;
     }
+    let mut corners: Vec<[f32; 3]> = Vec::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+    for crosswalk in &g.crosswalks {
+        if !edges(&crosswalk.polygon).any(|(a, b)| keep(a, b)) {
+            continue;
+        }
+        let first = corners.len();
+        corners.extend(crosswalk.polygon.iter().map(place));
+        triangles.extend(
+            triangulate(&crosswalk.polygon)
+                .into_iter()
+                .map(|t| t.map(|i| (first + i) as u32)),
+        );
+    }
+    if !triangles.is_empty() {
+        w.fixed(
+            "map/lanelet2/crosswalks",
+            &Mesh3D::new(corners)
+                .with_triangle_indices(triangles)
+                .with_albedo_factor(*rgb(CROSSWALK_COLOR)),
+        )?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{condition_lane, light_names, runs_within, MapLayer, Reach};
+    use super::{condition_lane, light_names, runs_within, triangulate, turn, MapLayer, Reach};
     use crate::generated as g;
     use crate::map::{MapGeometry, TrafficLightElement};
 
@@ -2041,6 +2116,58 @@ mod tests {
             "stops": [[stop[0], stop[1], stop[2], 0.0]],
         }))
         .unwrap()
+    }
+
+    fn filled_area(polygon: &[[f64; 3]]) -> f64 {
+        triangulate(polygon)
+            .into_iter()
+            .map(|[a, b, c]| turn(&polygon[a], &polygon[b], &polygon[c]) / 2.0)
+            .sum()
+    }
+
+    #[test]
+    fn a_polygon_is_filled_from_any_corner_either_way_round() {
+        // 9 m by 3 m with a 3 m by 1 m notch, one corner twice.
+        let corners = [
+            [0.0, 0.0],
+            [9.0, 0.0],
+            [9.0, 0.0],
+            [9.0, 3.0],
+            [6.0, 3.0],
+            [6.0, 2.0],
+            [3.0, 2.0],
+            [3.0, 3.0],
+            [0.0, 3.0],
+        ]
+        .map(|[x, y]| [x, y, 0.0]);
+        for first in 0..corners.len() {
+            for reversed in [false, true] {
+                let mut polygon = corners.to_vec();
+                polygon.rotate_left(first);
+                if reversed {
+                    polygon.reverse();
+                }
+                assert_eq!(filled_area(&polygon), 24.0);
+                for t in triangulate(&polygon) {
+                    let [x, y] =
+                        [0, 1].map(|c| t.iter().map(|&i| polygon[i][c]).sum::<f64>() / 3.0);
+                    assert!(!(x > 3.0 && x < 6.0 && y > 2.0), "{t:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_polygon_without_an_area_fills_nothing() {
+        for polygon in [
+            vec![],
+            vec![[1.0; 3]],
+            vec![[1.0; 3]; 4],
+            vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [f64::NAN; 3]],
+        ] {
+            assert!(triangulate(&polygon).is_empty());
+        }
     }
 
     #[test]

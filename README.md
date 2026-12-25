@@ -116,6 +116,7 @@ clock, the log's `t`). Coordinates are CARLA's world frame with `y` flipped
 | `scenario/events` | what else happened, in order (`TextLog`): an adversity NADE sampled, a routed entity reaching a timed waypoint (and how late), a collision between road users other than the ego, a walker fallen (WARN, as a collision), an entity spawned or despawned |
 | `result`, `result/log`, `result/passed` | the verdict (the `result` record, or `_result.json` for a version-1 log) |
 | `map/lanelet2/lane_boundaries`, `map/lanelet2/stop_lines` | the Lanelet2 map (static) |
+| `map/lanelet2/crosswalks` | its crosswalks (lanelets with `subtype=crosswalk`), each filled between its two sides (`Mesh3D`, static) |
 | `diagnostics/...` | what the conversion skipped or could not find |
 
 ### The layout
