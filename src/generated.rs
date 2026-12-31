@@ -331,25 +331,98 @@ impl<'de> ::serde::Deserialize<'de> for ActorRecordTypeId {
             })
     }
 }
-///[id, x, y, z, roll, pitch, yaw, vx, vy, vz]: the actor origin's location in the world frame (m), its rotation (deg), and its velocity in the world frame (m/s).
+///[id, x, y, z, roll, pitch, yaw, vx, vy, vz]: the actor origin's location in the world frame (m), its rotation (deg), and its velocity in the world frame (m/s). A value that is not finite (NaN or infinity, as CARLA may report one) is written as null, as JSON has no such number: a reader takes null for an unknown value.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(transparent)]
-pub struct ActorState(pub (ActorId, f64, f64, f64, f64, f64, f64, f64, f64, f64));
+pub struct ActorState(
+    pub (
+        ActorId,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ),
+);
 impl ::std::ops::Deref for ActorState {
-    type Target = (ActorId, f64, f64, f64, f64, f64, f64, f64, f64, f64);
-    fn deref(&self) -> &(ActorId, f64, f64, f64, f64, f64, f64, f64, f64, f64) {
+    type Target = (
+        ActorId,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    );
+    fn deref(
+        &self,
+    ) -> &(
+        ActorId,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ) {
         &self.0
     }
 }
 impl ::std::convert::From<ActorState>
-for (ActorId, f64, f64, f64, f64, f64, f64, f64, f64, f64) {
+for (
+    ActorId,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+) {
     fn from(value: ActorState) -> Self {
         value.0
     }
 }
-impl ::std::convert::From<(ActorId, f64, f64, f64, f64, f64, f64, f64, f64, f64)>
-for ActorState {
-    fn from(value: (ActorId, f64, f64, f64, f64, f64, f64, f64, f64, f64)) -> Self {
+impl ::std::convert::From<
+    (
+        ActorId,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ),
+> for ActorState {
+    fn from(
+        value: (
+            ActorId,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+        ),
+    ) -> Self {
         Self(value)
     }
 }
@@ -608,8 +681,9 @@ pub struct CollisionRecord {
     pub frame: SafeUInt,
     ///The two actors' ids, in the order of `actors`.
     pub ids: [ActorId; 2usize],
-    ///The magnitude of the collision's normal impulse (N*s); at a contact's end, the strongest during it.
-    pub impulse: f64,
+    ///The magnitude of the collision's normal impulse (N*s); at a contact's end, the strongest during it. Null for a value JSON has no number for (NaN, infinity).
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub impulse: ::std::option::Option<f64>,
     ///`start` when the contact began, `end` when it ended.
     pub phase: CollisionRecordPhase,
     ///That tick's simulated time, seconds since the scenario clock started.
@@ -913,23 +987,80 @@ impl<'de> ::serde::Deserialize<'de> for FileRefSha256 {
             })
     }
 }
-///[x, y, z, ex, ey, ez, yaw]: a light head's box centre in the world frame (m), its half size (m), and its yaw (deg).
+///[x, y, z, ex, ey, ez, yaw]: a light head's box centre in the world frame (m), its half size (m), and its yaw (deg). A value that is not finite (NaN or infinity, as CARLA may report one) is written as null, as JSON has no such number: a reader takes null for an unknown value.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(transparent)]
-pub struct LightBox(pub (f64, f64, f64, f64, f64, f64, f64));
+pub struct LightBox(
+    pub (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ),
+);
 impl ::std::ops::Deref for LightBox {
-    type Target = (f64, f64, f64, f64, f64, f64, f64);
-    fn deref(&self) -> &(f64, f64, f64, f64, f64, f64, f64) {
+    type Target = (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    );
+    fn deref(
+        &self,
+    ) -> &(
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ) {
         &self.0
     }
 }
-impl ::std::convert::From<LightBox> for (f64, f64, f64, f64, f64, f64, f64) {
+impl ::std::convert::From<LightBox>
+for (
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+) {
     fn from(value: LightBox) -> Self {
         value.0
     }
 }
-impl ::std::convert::From<(f64, f64, f64, f64, f64, f64, f64)> for LightBox {
-    fn from(value: (f64, f64, f64, f64, f64, f64, f64)) -> Self {
+impl ::std::convert::From<
+    (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ),
+> for LightBox {
+    fn from(
+        value: (
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+        ),
+    ) -> Self {
         Self(value)
     }
 }
@@ -1257,23 +1388,62 @@ pub struct SpawnRecord {
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
-///[x, y, z, yaw]: a stop-line waypoint in the world frame (m) and its yaw (deg).
+///[x, y, z, yaw]: a stop-line waypoint in the world frame (m) and its yaw (deg). A value that is not finite (NaN or infinity, as CARLA may report one) is written as null, as JSON has no such number: a reader takes null for an unknown value.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(transparent)]
-pub struct StopWaypoint(pub (f64, f64, f64, f64));
+pub struct StopWaypoint(
+    pub (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ),
+);
 impl ::std::ops::Deref for StopWaypoint {
-    type Target = (f64, f64, f64, f64);
-    fn deref(&self) -> &(f64, f64, f64, f64) {
+    type Target = (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    );
+    fn deref(
+        &self,
+    ) -> &(
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ) {
         &self.0
     }
 }
-impl ::std::convert::From<StopWaypoint> for (f64, f64, f64, f64) {
+impl ::std::convert::From<StopWaypoint>
+for (
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+) {
     fn from(value: StopWaypoint) -> Self {
         value.0
     }
 }
-impl ::std::convert::From<(f64, f64, f64, f64)> for StopWaypoint {
-    fn from(value: (f64, f64, f64, f64)) -> Self {
+impl ::std::convert::From<
+    (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ),
+> for StopWaypoint {
+    fn from(
+        value: (
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+        ),
+    ) -> Self {
         Self(value)
     }
 }
@@ -1629,51 +1799,120 @@ impl ::std::convert::TryFrom<String> for UInt64 {
         value.parse()
     }
 }
-///[x, y, z]
+///[x, y, z] A value that is not finite (NaN or infinity, as CARLA may report one) is written as null, as JSON has no such number: a reader takes null for an unknown value.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(transparent)]
-pub struct Vector3(pub (f64, f64, f64));
+pub struct Vector3(
+    pub (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ),
+);
 impl ::std::ops::Deref for Vector3 {
-    type Target = (f64, f64, f64);
-    fn deref(&self) -> &(f64, f64, f64) {
+    type Target = (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    );
+    fn deref(
+        &self,
+    ) -> &(
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+    ) {
         &self.0
     }
 }
-impl ::std::convert::From<Vector3> for (f64, f64, f64) {
+impl ::std::convert::From<Vector3>
+for (
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+) {
     fn from(value: Vector3) -> Self {
         value.0
     }
 }
-impl ::std::convert::From<(f64, f64, f64)> for Vector3 {
-    fn from(value: (f64, f64, f64)) -> Self {
+impl ::std::convert::From<
+    (::std::option::Option<f64>, ::std::option::Option<f64>, ::std::option::Option<f64>),
+> for Vector3 {
+    fn from(
+        value: (
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+        ),
+    ) -> Self {
         Self(value)
     }
 }
-///[throttle, steer, brake, gear]: throttle and brake in [0, 1], steer in [-1, 1] (normalised, not an angle), gear an integer.
+///[throttle, steer, brake, gear]: throttle and brake in [0, 1], steer in [-1, 1] (normalised, not an angle), gear an integer. A value that is not finite (NaN or infinity, as CARLA may report one) is written as null, as JSON has no such number: a reader takes null for an unknown value.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(transparent)]
-pub struct VehicleControl(pub (f64, f64, f64, i64));
+pub struct VehicleControl(
+    pub (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        i64,
+    ),
+);
 impl ::std::ops::Deref for VehicleControl {
-    type Target = (f64, f64, f64, i64);
-    fn deref(&self) -> &(f64, f64, f64, i64) {
+    type Target = (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        i64,
+    );
+    fn deref(
+        &self,
+    ) -> &(
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        i64,
+    ) {
         &self.0
     }
 }
-impl ::std::convert::From<VehicleControl> for (f64, f64, f64, i64) {
+impl ::std::convert::From<VehicleControl>
+for (
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    ::std::option::Option<f64>,
+    i64,
+) {
     fn from(value: VehicleControl) -> Self {
         value.0
     }
 }
-impl ::std::convert::From<(f64, f64, f64, i64)> for VehicleControl {
-    fn from(value: (f64, f64, f64, i64)) -> Self {
+impl ::std::convert::From<
+    (
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        ::std::option::Option<f64>,
+        i64,
+    ),
+> for VehicleControl {
+    fn from(
+        value: (
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            ::std::option::Option<f64>,
+            i64,
+        ),
+    ) -> Self {
         Self(value)
     }
 }
 ///A walker seen fallen over -- tipped beyond 50 degrees, or dropped more than half its height between two looks while barely moving sideways -- once per walker. It is left where it is. Added in version 2, which a reader of version 2 that does not know it skips.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct WalkerFallenRecord {
-    ///How far (m) it dropped since the look before (0 when it tipped over without dropping).
-    pub drop: f64,
+    ///How far (m) it dropped below the lowest it stood over its last four looks (0 when it tipped over without dropping). Null for a value JSON has no number for (NaN, infinity): a walker whose pose CARLA reports as NaN counts as fallen.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub drop: ::std::option::Option<f64>,
     ///The CARLA frame of the tick it belongs to: the `frame` of a tick record (or of a tick left out for having no vehicle or walker in it).
     pub frame: SafeUInt,
     ///The walker's actor id.
@@ -1682,8 +1921,9 @@ pub struct WalkerFallenRecord {
     pub role: ::std::string::String,
     ///That tick's simulated time, seconds since the scenario clock started.
     pub t: f64,
-    ///How far (deg) it is tipped over: the larger of its pitch and roll.
-    pub tilt: f64,
+    ///How far (deg) it is tipped over: the larger of its pitch and roll. Null for a value JSON has no number for (NaN, infinity): a walker whose pose CARLA reports as NaN counts as fallen.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub tilt: ::std::option::Option<f64>,
     #[serde(rename = "type")]
     pub type_: ::serde_json::Value,
     #[serde(flatten)]
