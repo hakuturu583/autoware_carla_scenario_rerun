@@ -780,7 +780,12 @@
             "ignore_leader",
             "cut_in",
             "traffic_rule",
-            "jaywalking"
+            "jaywalking",
+            "lane_change_abort",
+            "head_on",
+            "running_red_light",
+            "stop_crossing",
+            "merge"
           ]
         },
         "location": {

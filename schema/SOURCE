@@ -1,6 +1,6 @@
 # Where schema/trajectory.schema.json was copied from (tools/update_schema.sh writes this).
 repository: autowarefoundation/autoware_carla_scenario
 path: autoware_carla_scenario/src/autoware_carla_scenario/schemas/trajectory.schema.json
-ref: 7f0656a5a329ec5d66facc742b1f05970e1eac52, with two properties of 4f930725aa339f13c176dd58ed38342610ab9877: ConditionRecord.role, ResultRecord.verdict
+ref: 7f0656a5a329ec5d66facc742b1f05970e1eac52, with three properties of 4f930725aa339f13c176dd58ed38342610ab9877: AdversityRecord.kind, ConditionRecord.role, ResultRecord.verdict
 x-schema-version: 2
-sha256: a217ffd0c07a6ec63b1a3afcd57e614d02175d94211a9e6eed0f130bf9724a2a
+sha256: e874b76f33e5748a6b1f48a635e2401047b2c049ea688c7c17b8ff7d79e25844

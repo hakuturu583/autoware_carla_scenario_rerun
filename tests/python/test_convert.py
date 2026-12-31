@@ -871,3 +871,16 @@ def test_a_failed_run_with_an_invalid_condition_that_did_not_hold(tmp_path: Path
     acsr.convert(write_log(tmp_path / "c.trajectory.jsonl", records), out)
     text = cells(read_rrd(out, "/result/log"), "/result/log:TextLog:text")[0][0]
     assert text.startswith("FAILED: ")
+
+
+def test_every_adversity_kind_is_an_event(tmp_path: Path, read_rrd) -> None:
+    kinds = ["lane_change_abort", "head_on", "running_red_light", "stop_crossing", "merge"]
+    records = v2_records(ticks=10)
+    adversity = next(r for r in v2_records() if r["type"] == "adversity")
+    result = records.pop()
+    records += [{**adversity, "frame": 101 + i, "t": 0.05 * (i + 1), "kind": k} for i, k in enumerate(kinds)]
+    out = tmp_path / "c.rrd"
+    acsr.convert(write_log(tmp_path / "c.trajectory.jsonl", [*records, result]), out, strict=True)
+    texts = [c[0] for c in cells(read_rrd(out, "/scenario/events"), "/scenario/events:TextLog:text")]
+    for kind in kinds:
+        assert any(kind in text for text in texts), (kind, texts)
