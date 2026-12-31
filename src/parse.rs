@@ -235,8 +235,8 @@ pub struct Parsed {
     /// The ignored fields the schema does not define, by `record.field`
     /// path; `count` is the lines that had one.
     pub unknown_fields: BTreeMap<String, Unknown>,
-    /// Numbers written as `null` (NaN), taken as NaN: how many, and the
-    /// first line with one.
+    /// Numbers written as `null` (NaN or infinity), taken as unknown: how many,
+    /// and the first line with one.
     pub nulls: Option<Unknown>,
     /// Lines in the file (blank ones included).
     pub lines: u64,
@@ -405,6 +405,22 @@ fn probe_type(line: &[u8]) -> Result<String, String> {
         .map_err(|e| format!("not a trajectory record: {}", tidy(&e.to_string())))
 }
 
+/// A number the log may have as `null` (NaN or infinity when it was written):
+/// NaN, for unknown.
+pub(crate) fn or_nan(number: Option<f64>) -> f64 {
+    number.unwrap_or(f64::NAN)
+}
+
+/// A vector, its unknown numbers NaN.
+pub(crate) fn vector(v: &g::Vector3) -> [f64; 3] {
+    let (x, y, z) = v.0;
+    [x, y, z].map(or_nan)
+}
+
+fn count_nulls(numbers: impl IntoIterator<Item = Option<f64>>) -> u64 {
+    numbers.into_iter().filter(Option::is_none).count() as u64
+}
+
 /// Drops serde_json's "at line 1": a line is parsed on its own.
 fn tidy(message: &str) -> String {
     message.replace(" at line 1 column ", " at column ")
@@ -455,6 +471,23 @@ where
 }
 
 impl Record {
+    /// How many of the numbers that are drawn or told are unknown (`null`).
+    fn nulls(&self) -> u64 {
+        let of = |v: &g::Vector3| count_nulls(<[_; 3]>::from(v.0));
+        match self {
+            Record::TrafficLight(r) => {
+                let boxes = r.boxes.iter().map(|b| count_nulls(<[_; 7]>::from(b.0)));
+                let stops = r.stops.iter().map(|s| count_nulls(<[_; 4]>::from(s.0)));
+                of(&r.location) + boxes.chain(stops).sum::<u64>()
+            }
+            Record::Actor(r) => of(&r.extent) + of(&r.center),
+            Record::Markers(r) => r.polylines.iter().flat_map(|l| &l.points).map(of).sum(),
+            Record::Collision(r) => count_nulls([r.impulse]),
+            Record::WalkerFallen(r) => count_nulls([r.drop, r.tilt]),
+            _ => 0,
+        }
+    }
+
     /// Reports the fields of the record the schema does not define, by
     /// dotted path from the record type (`map.lanelet2.size`).
     pub fn unknown_fields(&self, out: &mut dyn FnMut(String)) {
@@ -586,6 +619,7 @@ fn parse_chunk(chunk: &[u8], options: &ParseOptions) -> Result<ChunkOut, LineErr
         if let Some(rec) = rec {
             let record = rec.map_err(|m| fail(format!("{}: {m}", String::from_utf8_lossy(ty))))?;
             record.unknown_fields(&mut |f| notes.fields.push(f));
+            notes.nulls += record.nulls();
             out.records.push(Located {
                 line: line_no,
                 record,
@@ -1014,9 +1048,9 @@ pub fn append_generated_tick(out: &mut Ticks, record: &g::TickRecord) {
     out.actor_start.push(out.actor_id.len() as u32);
     for g::ActorState((id, x, y, z, roll, pitch, yaw, vx, vy, vz)) in &record.actors {
         out.actor_id.push(id.0);
-        out.position.push([*x, *y, *z]);
-        out.rotation.push([*roll, *pitch, *yaw]);
-        out.velocity.push([*vx, *vy, *vz]);
+        out.position.push([*x, *y, *z].map(or_nan));
+        out.rotation.push([*roll, *pitch, *yaw].map(or_nan));
+        out.velocity.push([*vx, *vy, *vz].map(or_nan));
     }
     let mut controls: Vec<_> = record.control.iter().collect();
     controls.sort_by_key(|(k, _)| k.parse::<u32>().unwrap_or(u32::MAX));
@@ -1024,9 +1058,9 @@ pub fn append_generated_tick(out: &mut Ticks, record: &g::TickRecord) {
         out.controls.push(Control {
             tick,
             id: key.parse().unwrap_or(u32::MAX),
-            throttle: *throttle,
-            steer: *steer,
-            brake: *brake,
+            throttle: or_nan(*throttle),
+            steer: or_nan(*steer),
+            brake: or_nan(*brake),
             gear: *gear,
         });
     }

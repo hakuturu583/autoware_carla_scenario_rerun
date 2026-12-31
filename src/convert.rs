@@ -140,7 +140,7 @@ pub struct Stats {
     pub unknown_fields: BTreeMap<String, u64>,
     /// The first line of each ignored field.
     pub unknown_field_first_lines: BTreeMap<String, u64>,
-    /// Numbers written as `null` (NaN), taken as NaN.
+    /// Numbers written as `null` (NaN or infinity), taken as unknown.
     pub null_numbers: u64,
     /// Warnings (also logged, and written under `diagnostics/` in the file).
     pub warnings: Vec<String>,
@@ -459,7 +459,7 @@ pub fn convert(input: &Path, output: &Path, options: &ConvertOptions) -> Result<
         warnings.push((
             "null_numbers".into(),
             format!(
-                "{} number(s) were null (NaN when the log was written), first at line {}: drawn as NaN",
+                "{} number(s) were null (NaN or infinity when the log was written), first at line {}: taken as unknown",
                 n.count, n.first_line
             ),
         ));

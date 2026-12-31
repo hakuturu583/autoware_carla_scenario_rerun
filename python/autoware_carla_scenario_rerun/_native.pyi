@@ -63,7 +63,7 @@ class Stats(TypedDict):
     unknown_fields: dict[str, int]
     #: The first line of each ignored field.
     unknown_field_first_lines: dict[str, int]
-    #: Numbers written as null (orjson's NaN), drawn as NaN.
+    #: Numbers written as null (NaN or infinity), taken as unknown.
     null_numbers: int
     warnings: list[str]
     rrd_bytes: int

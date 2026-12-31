@@ -884,3 +884,80 @@ def test_every_adversity_kind_is_an_event(tmp_path: Path, read_rrd) -> None:
     texts = [c[0] for c in cells(read_rrd(out, "/scenario/events"), "/scenario/events:TextLog:text")]
     for kind in kinds:
         assert any(kind in text for text in texts), (kind, texts)
+
+
+@pytest.mark.parametrize("parser", ["serde_json", "simd_json"])
+def test_null_numbers_outside_the_actor_rows_are_unknown(tmp_path: Path, read_rrd, parser: str) -> None:
+    """Each place the schema allows a null: what is known is still drawn, and
+    no NaN is."""
+    records = v2_records(ticks=10)
+    result = records.pop()
+    actors = {r["id"]: r for r in records if r["type"] == "actor"}
+    actors[1]["extent"][1] = None
+    actors[1]["center"] = [None, None, None]
+    light = next(r for r in records if r["type"] == "traffic_light")
+    light["boxes"][0][6] = None  # One of its two heads.
+    light["stops"].append([None, 3.0, 0.0, 0.0])
+    light["stops"][0][3] = None  # A yaw, not drawn.
+    ticks = [r for r in records if r["type"] == "tick"]
+    ticks[2]["angular_velocity"] = {"1": [None, None, None]}
+    first = next(r["frame"] for r in ticks)
+    records += [
+        {"type": "markers", "frame": first + 9, "t": 0.45, "actor": 1, "polylines": [
+            {"points": [[0, 0, 0], [1, None, 0], [2, 0, 0]], "color": [1, 2, 3], "thickness": 0.1, "point_size": 0.2}]},
+        {"type": "collision", "frame": first + 1, "t": 0.05, "phase": "start", "actors": ["a", "b"], "ids": [2, 3],
+         "impulse": None, "duration": None, "ego": False},
+        {"type": "walker_fallen", "frame": first + 2, "t": 0.1, "id": 3, "role": "p", "drop": None, "tilt": 80.0},
+    ]
+    out = tmp_path / "c.rrd"
+    stats = acsr.convert(write_log(tmp_path / "c.trajectory.jsonl", [*records, result]), out, strict=True, parser=parser)
+    assert stats["null_numbers"] == 4 + 3 + 1 + 2
+
+    def static(entity: str, column: str) -> np.ndarray:
+        return np.array(read_rrd(out, entity, index=None)[f"{entity}:{column}"][0].tolist())
+
+    def rows(entity: str, column: str) -> list:
+        return cells(read_rrd(out, entity), f"{entity}:{column}")
+
+    half = np.array(rows("/world/actors", "Boxes3D:half_sizes")[0].tolist())
+    centers = np.array(rows("/world/actors", "Boxes3D:centers")[0].tolist())
+    assert np.isfinite(half).all() and np.isfinite(centers).all() and 0.5 in half[0]
+    assert static("/world/traffic_lights", "Boxes3D:centers").shape == (1, 3)
+    assert static("/world/traffic_lights/bulbs", "Points3D:positions").shape == (3, 3)
+    assert len(rows("/world/traffic_lights/bulbs", "Points3D:colors")[0]) == 3
+    assert static("/world/traffic_lights/stops", "Points3D:positions").shape == (1, 3)
+    (strip,) = rows("/world/ego/plan", "LineStrips3D:strips")[-1]
+    assert [p.tolist() for p in strip] == [[0, 0, 0], [2, 0, 0]]
+    texts = " / ".join(c[0] for c in rows("/scenario/events", "TextLog:text"))
+    assert "impulse unknown" in texts and "dropped unknown, tilted 80 deg" in texts
+
+
+@pytest.mark.parametrize("radius", [None, 100.0])
+def test_a_traffic_light_without_a_location(tmp_path: Path, read_rrd, rrd_columns, radius: float | None) -> None:
+    records = v2_records(ticks=3)
+    light = next(r for r in records if r["type"] == "traffic_light")
+    light["location"] = [None, None, None]
+    out = tmp_path / "c.rrd"
+    log = write_log(tmp_path / "c.trajectory.jsonl", records)
+    # Its tag is above its first head.
+    acsr.convert(log, out, draw_radius_m=radius)
+    entity = "/world/traffic_lights/tags"
+    (tag,) = read_rrd(out, entity, index=None)[f"{entity}:Points3D:positions"][0].tolist()
+    assert np.allclose(tag[:2], [30.0, -5.0]) and tag[2] > 5.0
+
+    # With its heads unknown too, it is nowhere: no tag, but its states are told.
+    light["boxes"] = [[None] * 7]
+    log = write_log(tmp_path / "c.trajectory.jsonl", records)
+    acsr.convert(log, out)
+    columns = rrd_columns(out)
+    assert not any(c.startswith((f"{entity}:", "/world/traffic_lights:")) for c in columns)
+    assert "/world/traffic_lights/states:TextLog:text" in columns
+
+
+def test_a_draw_radius_with_the_ego_first_at_an_unknown_place(tmp_path: Path, rrd_columns) -> None:
+    records = v2_records(ticks=3)
+    rows = [next(a for a in r["actors"] if a[0] == 1) for r in records if r["type"] == "tick"]
+    rows[0][1:4] = [None, None, None]
+    log = write_log(tmp_path / "c.trajectory.jsonl", records)
+    acsr.convert(log, tmp_path / "c.rrd", draw_radius_m=1000.0)
+    assert "/map/lanelet2/lane_boundaries:LineStrips3D:strips" in rrd_columns(tmp_path / "c.rrd")

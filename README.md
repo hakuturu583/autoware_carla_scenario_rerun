@@ -74,8 +74,11 @@ of lines and the first one:
   shows it too.
 
 `strict=True` raises `UnknownRecordTypeError` / `UnknownFieldError` instead.
-A number of an actor row or a control written as `null` (orjson's NaN) is
-read as NaN and counted (`stats["null_numbers"]`, a warning). Other problems
+A number written as `null` (NaN or infinity when the log was written) is read
+as unknown and counted (`stats["null_numbers"]`, a warning): NaN in an actor's
+state or a control; an actor's box as that of an actor the log does not
+describe; a traffic light's head or stop waypoint, or a marker's point, left
+out; `unknown` in an event's text. Other problems
 -- a map that is not on this machine or cannot be read, an empty log -- are
 warnings the same three ways; a map that cannot be read is retried by the
 next conversion. A recording is written to a temporary file and renamed into

@@ -50,7 +50,7 @@ use rerun::{
 
 use crate::generated as g;
 use crate::map::{BoundaryKind, MapGeometry};
-use crate::parse::{LightState, Parsed, Record, Ticks};
+use crate::parse::{or_nan, vector, LightState, Parsed, Record, Ticks};
 use crate::scene::{box_center, point32, quaternion};
 use crate::{RecordingStream, RecordingStreamBuilder};
 
@@ -271,10 +271,7 @@ pub fn write(out: &Path, parsed: &Parsed, inputs: &Inputs<'_>) -> RrResult<Writt
     let kept: Option<HashSet<u32>> = reach.as_ref().map(|reach| {
         lights
             .iter()
-            .filter(|l| {
-                let (x, y, z) = l.location.0;
-                reach.near_path([x, y, z])
-            })
+            .filter(|l| light_place(l).is_some_and(|[x, y]| reach.near_path([x, y, 0.0])))
             .map(|l| l.id.0)
             .collect()
     });
@@ -434,7 +431,9 @@ impl ActorRows {
             let id = ticks.actor_id[r];
             let [roll, pitch, yaw] = ticks.rotation[r];
             let q = quaternion(roll, pitch, yaw);
-            let offset = actors.get(&id).map_or([0.0; 3], |a| a.center.0.into());
+            let offset = actors.get(&id).map_or([0.0; 3], |a| {
+                vector(&a.center).map(|c| if c.is_nan() { 0.0 } else { c })
+            });
             let c = box_center(ticks.position[r], q, offset);
             self.centers.push([c[0] as f32, c[1] as f32, c[2] as f32]);
             self.quats.push(Quaternion::from_xyzw([
@@ -457,7 +456,9 @@ impl ActorRows {
         self.change_lengths.push(ids.len());
         for id in &ids {
             let a = actors.get(id).copied();
-            let e = a.map_or([0.5; 3], |a| a.extent.0.into());
+            let e = a.map_or([0.5; 3], |a| {
+                vector(&a.extent).map(|e| if e.is_nan() { 0.5 } else { e })
+            });
             self.half_sizes
                 .push([e[0] as f32, e[1] as f32, e[2] as f32]);
             self.labels.push(actor_label(*id, a));
@@ -735,12 +736,12 @@ fn light_names(
                 let heads = l
                     .boxes
                     .iter()
-                    .map(|b| crate::scene::point([b.0 .0, b.0 .1, b.0 .2]))
+                    .map(|b| crate::scene::point([b.0 .0, b.0 .1, b.0 .2].map(or_nan)))
                     .collect();
                 let stops = l
                     .stops
                     .iter()
-                    .map(|s| crate::scene::point([s.0 .0, s.0 .1, s.0 .2]))
+                    .map(|s| crate::scene::point([s.0 .0, s.0 .1, s.0 .2].map(or_nan)))
                     .collect();
                 (l.id.0, heads, stops)
             })
@@ -810,6 +811,24 @@ fn bulb_colors(state: LightState) -> [Color; 3] {
     }
 }
 
+/// A light head, if all of it is known: x, y, z, its half sizes and its yaw.
+fn head(b: &g::LightBox) -> Option<[f64; 7]> {
+    let numbers = <[_; 7]>::from(b.0).map(or_nan);
+    numbers.iter().all(|n| n.is_finite()).then_some(numbers)
+}
+
+/// Where a light is on the ground: its location, or, with that unknown, its
+/// first known head.
+fn light_place(light: &g::TrafficLightRecord) -> Option<[f64; 2]> {
+    let [x, y, _] = vector(&light.location);
+    let heads = light.boxes.iter().filter_map(head).map(|h| [h[0], h[1]]);
+    std::iter::once([x, y])
+        .chain(heads)
+        .find(|p| p.iter().all(|c| c.is_finite()))
+}
+
+/// The lights, but for what is unknown of them (`null` in the log): a head or
+/// a stop waypoint is left out, and the tag of a light that is nowhere.
 fn write_lights(
     w: &mut Writer,
     ticks: &Ticks,
@@ -823,12 +842,13 @@ fn write_lights(
     let (mut centers, mut half_sizes, mut quats) = (Vec::new(), Vec::new(), Vec::new());
     let (mut bulbs, mut bulb_radii) = (Vec::new(), Vec::new());
     let (mut tags, mut stops, mut stop_labels) = (Vec::new(), Vec::new(), Vec::new());
-    let mut heads: Vec<(u32, usize)> = Vec::new();
+    // Each light, how many heads it has, and whether it has a tag.
+    let mut heads: Vec<(u32, usize, bool)> = Vec::new();
     for light in lights {
-        heads.push((light.id.0, light.boxes.len()));
-        let mut top = light.location.0 .2;
-        for b in &light.boxes {
-            let (x, y, z, ex, ey, ez, yaw) = b.0;
+        let mut n = 0;
+        let mut top = vector(&light.location)[2];
+        for [x, y, z, ex, ey, ez, yaw] in light.boxes.iter().filter_map(head) {
+            n += 1;
             centers.push(point32([x, y, z]));
             half_sizes.push([ex as f32, ey as f32, ez as f32]);
             let q = quaternion(0.0, 0.0, yaw);
@@ -846,10 +866,16 @@ fn write_lights(
             }
             top = top.max(z + ez);
         }
-        let (x, y, _) = light.location.0;
-        tags.push(point32([x, y, top + LIGHT_TAG_HEIGHT_M]));
+        let place = light_place(light).filter(|_| top.is_finite());
+        if let Some([x, y]) = place {
+            tags.push(point32([x, y, top + LIGHT_TAG_HEIGHT_M]));
+        }
+        heads.push((light.id.0, n, place.is_some()));
         for s in &light.stops {
-            let (x, y, z, _yaw) = s.0;
+            let [x, y, z] = [s.0 .0, s.0 .1, s.0 .2].map(or_nan);
+            if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+                continue;
+            }
             stops.push(point32([x, y, z + 0.05]));
             stop_labels.push(names[&light.id.0].clone());
         }
@@ -871,12 +897,15 @@ fn write_lights(
     }
     // Where each light's id and state is written; the text and its colour
     // (the light's) change with the state.
-    w.fixed(
-        "world/traffic_lights/tags",
-        &Points3D::new(tags)
-            .with_radii([0.05])
-            .with_show_labels(true),
-    )?;
+    let tagged = tags.len();
+    if tagged > 0 {
+        w.fixed(
+            "world/traffic_lights/tags",
+            &Points3D::new(tags)
+                .with_radii([0.05])
+                .with_show_labels(true),
+        )?;
+    }
     if !stops.is_empty() {
         // The labels are an entity of their own, so that they can be hidden
         // (layout::LIGHT_LABELS) and the stop lines still be seen.
@@ -895,7 +924,7 @@ fn write_lights(
                 .with_radii([0.25]),
         )?;
     }
-    let total: usize = heads.iter().map(|(_, n)| n).sum();
+    let total: usize = heads.iter().map(|(_, n, _)| n).sum();
     let mut state: HashMap<u32, LightState> = HashMap::new();
     let (mut frames, mut times, mut colors, mut texts) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -918,13 +947,15 @@ fn write_lights(
         }
         frames.push(ticks.frame[tick as usize]);
         times.push(ticks.t[tick as usize]);
-        for (id, n) in &heads {
+        for (id, n, tag) in &heads {
             let s = state.get(id).copied().unwrap_or(LightState::Unknown);
             for _ in 0..*n {
                 colors.extend(bulb_colors(s));
             }
-            labels.push(format!("{} {s}", names[id]));
-            label_colors.push(light_color(s));
+            if *tag {
+                labels.push(format!("{} {s}", names[id]));
+                label_colors.push(light_color(s));
+            }
         }
         texts.push(changed.join(", "));
     }
@@ -935,12 +966,14 @@ fn write_lights(
             .map_err(err)?;
         w.columns("world/traffic_lights/bulbs", &frames, &times, columns)?;
     }
-    let columns = Points3D::update_fields()
-        .with_labels(labels)
-        .with_colors(label_colors)
-        .columns(std::iter::repeat_n(heads.len(), frames.len()))
-        .map_err(err)?;
-    w.columns("world/traffic_lights/tags", &frames, &times, columns)?;
+    if tagged > 0 {
+        let columns = Points3D::update_fields()
+            .with_labels(labels)
+            .with_colors(label_colors)
+            .columns(std::iter::repeat_n(tagged, frames.len()))
+            .map_err(err)?;
+        w.columns("world/traffic_lights/tags", &frames, &times, columns)?;
+    }
     let columns = TextLog::update_fields()
         .with_many_text(texts)
         .columns_of_unit_batches()
@@ -1025,6 +1058,10 @@ fn ego_path(ticks: &Ticks, ego: u32) -> Vec<[f64; 3]> {
                 continue;
             }
             let p = ticks.position[r];
+            // Unknown on this tick.
+            if !(p[0].is_finite() && p[1].is_finite()) {
+                continue;
+            }
             last = Some(p);
             if path
                 .last()
@@ -1060,6 +1097,17 @@ fn runs_within<T: Copy>(points: &[T], keep: impl Fn(&T, &T) -> bool) -> Vec<Vec<
     runs
 }
 
+/// A polyline's points, but for those not wholly known (`null` in the log), as
+/// the framework leaves them out of a plan's.
+fn strip(line: &g::Polyline) -> Vec<[f32; 3]> {
+    line.points
+        .iter()
+        .map(vector)
+        .filter(|p| p.iter().all(|c| c.is_finite()))
+        .map(point32)
+        .collect()
+}
+
 fn write_markers(w: &mut Writer, markers: &[&g::MarkersRecord]) -> RrResult<()> {
     if markers.is_empty() {
         return Ok(());
@@ -1074,7 +1122,7 @@ fn write_markers(w: &mut Writer, markers: &[&g::MarkersRecord]) -> RrResult<()> 
         lengths.push(m.polylines.len());
         let mut dots = 0;
         for line in &m.polylines {
-            let strip: Vec<[f32; 3]> = line.points.iter().map(|p| point32(p.0.into())).collect();
+            let strip = strip(line);
             let (r, g_, b) = line.color.0;
             colors.push(Color::from_rgb(r, g_, b));
             radii.push((line.thickness / 2.0) as f32);
@@ -1118,12 +1166,7 @@ fn write_markers(w: &mut Writer, markers: &[&g::MarkersRecord]) -> RrResult<()> 
             _ => &markers[i - 1].polylines,
         };
         lengths.push(before.len());
-        strips.extend(before.iter().map(|line| {
-            line.points
-                .iter()
-                .map(|p| point32(p.0.into()))
-                .collect::<Vec<_>>()
-        }));
+        strips.extend(before.iter().map(strip));
     }
     let n = strips.len();
     let columns = LineStrips3D::update_fields()
@@ -1142,6 +1185,11 @@ struct Event {
     text: String,
     /// A collision or a fall: logged as a warning.
     warn: bool,
+}
+
+/// A number as `text` tells it, or `unknown` (`null` in the log).
+fn known(number: Option<f64>, text: impl Fn(f64) -> String) -> String {
+    number.map_or_else(|| "unknown".to_string(), text)
 }
 
 /// `label: text`, or `text` alone for what has no label.
@@ -1206,8 +1254,11 @@ fn event(record: &Record, actors: &HashMap<u32, &g::ActorRecord>) -> Option<Even
             let [a, b] = &r.actors;
             let [ia, ib] = &r.ids;
             let mut text = format!(
-                "collision {}: {a} ({}) and {b} ({}), impulse {:.1} N*s",
-                r.phase, ia.0, ib.0, r.impulse
+                "collision {}: {a} ({}) and {b} ({}), impulse {}",
+                r.phase,
+                ia.0,
+                ib.0,
+                known(r.impulse, |i| format!("{i:.1} N*s"))
             );
             if let Some(duration) = r.duration {
                 text.push_str(&format!(", lasted {duration:.2} s"));
@@ -1219,8 +1270,11 @@ fn event(record: &Record, actors: &HashMap<u32, &g::ActorRecord>) -> Option<Even
         }
         Record::WalkerFallen(r) => {
             let text = format!(
-                "walker {} {} fell (dropped {:.2} m, tilted {:.0} deg)",
-                r.id.0, r.role, r.drop, r.tilt
+                "walker {} {} fell (dropped {}, tilted {})",
+                r.id.0,
+                r.role,
+                known(r.drop, |d| format!("{d:.2} m")),
+                known(r.tilt, |t| format!("{t:.0} deg"))
             );
             (r.frame.0, r.t, text, true)
         }
