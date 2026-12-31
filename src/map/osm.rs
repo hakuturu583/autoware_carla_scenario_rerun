@@ -2,7 +2,8 @@
 //!
 //! Only what the recording uses is kept: the left and right bounds of every
 //! lanelet (each linestring once, in the order lanelets first name them),
-//! every `stop_line` linestring, and every traffic-light regulatory element
+//! every `stop_line` linestring, the outline of every `crosswalk` lanelet,
+//! and every traffic-light regulatory element
 //! (its id, its lights and its stop lines: what names a CARLA light by its
 //! Lanelet2 id). Points are in the map frame of the [`Projection`] they were
 //! read with.
@@ -46,11 +47,19 @@ pub struct TrafficLightElement {
     pub stop_lines: Vec<Vec<[f64; 3]>>,
 }
 
+/// A crosswalk (a lanelet with `subtype=crosswalk`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crosswalk {
+    /// Its outline: the left side, then the right one reversed.
+    pub polygon: Vec<[f64; 3]>,
+}
+
 /// The lines of a map, in its map frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapGeometry {
     pub lane_boundaries: Vec<Boundary>,
     pub stop_lines: Vec<Vec<[f64; 3]>>,
+    pub crosswalks: Vec<Crosswalk>,
     /// The traffic-light regulatory elements, by id.
     pub traffic_lights: Vec<TrafficLightElement>,
     /// Nodes in the file.
@@ -132,6 +141,62 @@ fn kind(way: &Way) -> BoundaryKind {
         _ if way.subtype.contains("dashed") => BoundaryKind::Dashed,
         _ => BoundaryKind::Solid,
     }
+}
+
+/// Horizontal distance.
+fn distance(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Distance from `point` to the nearer end of `piece` (not empty).
+fn distance_to_ends(point: &[f64; 3], piece: &[[f64; 3]]) -> f64 {
+    distance(point, &piece[0]).min(distance(point, &piece[piece.len() - 1]))
+}
+
+/// Adds `piece` to the end of `line`, reversed if that fits better.
+fn append(line: &mut Vec<[f64; 3]>, mut piece: Vec<[f64; 3]>) {
+    let end = line[line.len() - 1];
+    if distance(&end, &piece[piece.len() - 1]) < distance(&end, &piece[0]) {
+        piece.reverse();
+    }
+    line.extend(piece);
+}
+
+/// Joins the pieces of a lanelet's side, in any order and direction, nearest first.
+fn joined(mut pieces: Vec<Vec<[f64; 3]>>) -> Vec<[f64; 3]> {
+    pieces.retain(|piece| !piece.is_empty());
+    if pieces.is_empty() {
+        return Vec::new();
+    }
+    let mut line = pieces.remove(0);
+    while !pieces.is_empty() {
+        let (start, end) = (line[0], line[line.len() - 1]);
+        let gap =
+            |piece: &[[f64; 3]]| distance_to_ends(&start, piece).min(distance_to_ends(&end, piece));
+        let nearest = (0..pieces.len())
+            .min_by(|&a, &b| gap(&pieces[a]).total_cmp(&gap(&pieces[b])))
+            .unwrap_or(0);
+        let piece = pieces.remove(nearest);
+        if distance_to_ends(&start, &piece) < distance_to_ends(&end, &piece) {
+            // Prepend.
+            line.reverse();
+            append(&mut line, piece);
+            line.reverse();
+        } else {
+            append(&mut line, piece);
+        }
+    }
+    line
+}
+
+/// `right`, reversed if it runs opposite to `left`.
+fn aligned(left: &[[f64; 3]], mut right: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
+    if let ([l0, .., l1], [r0, .., r1]) = (left, right.as_slice()) {
+        if distance(l0, r1) + distance(l1, r0) < distance(l0, r0) + distance(l1, r1) {
+            right.reverse();
+        }
+    }
+    right
 }
 
 /// Reads the lines of the map in `xml`, projecting its nodes with `projection`.
@@ -323,6 +388,19 @@ pub fn parse(xml: &[u8], projection: &Projection) -> Result<MapGeometry, String>
             }
         }
     }
+    let crosswalks = lanelets
+        .iter()
+        .filter(|r| r.subtype == "crosswalk")
+        .filter_map(|r| {
+            let left = joined(lines(&r.left));
+            let right = aligned(&left, joined(lines(&r.right)));
+            if left.is_empty() || right.is_empty() {
+                return None;
+            }
+            let polygon = left.into_iter().chain(right.into_iter().rev()).collect();
+            Some(Crosswalk { polygon })
+        })
+        .collect();
     let mut stop_ids: Vec<i64> = ways
         .iter()
         .filter(|(_, w)| w.ty == "stop_line")
@@ -333,6 +411,7 @@ pub fn parse(xml: &[u8], projection: &Projection) -> Result<MapGeometry, String>
     Ok(MapGeometry {
         lane_boundaries,
         stop_lines,
+        crosswalks,
         traffic_lights,
         nodes: count_nodes,
         lanelets: lanelets.len(),
@@ -413,6 +492,70 @@ mod tests {
                 stop_lines: vec![vec![at(0.0, 0.0001, 1.5), at(0.00003, 0.0001, 0.0)]],
             }]
         );
+    }
+
+    #[test]
+    fn reads_the_outlines_of_crosswalks() {
+        let projection = Projection {
+            projector: Projector::Local,
+            origin: (0.0, 0.0, 0.0),
+        };
+        // Roads are not crosswalks.
+        assert!(parse(OSM.as_bytes(), &projection)
+            .unwrap()
+            .crosswalks
+            .is_empty());
+        let osm = OSM.replace(
+            "</osm>",
+            r#"<way id="15"><nd ref="4"/><nd ref="3"/><tag k="type" v="virtual"/></way>
+  <relation id="40">
+    <member type="way" ref="10" role="left"/><member type="way" ref="15" role="right"/>
+    <tag k="type" v="lanelet"/><tag k="subtype" v="crosswalk"/>
+  </relation>
+  <relation id="41">
+    <member type="way" ref="10" role="left"/>
+    <tag k="type" v="lanelet"/><tag k="subtype" v="crosswalk"/>
+  </relation>
+</osm>"#,
+        );
+        let map = parse(osm.as_bytes(), &projection).unwrap();
+        let at = |lat, lon, ele| projection.forward(lat, lon, ele);
+        assert_eq!(
+            map.crosswalks,
+            vec![Crosswalk {
+                polygon: vec![
+                    [0.0, 0.0, 0.0],
+                    at(0.0, 0.0001, 1.5),
+                    at(0.00003, 0.0001, 0.0),
+                    at(0.00003, 0.0, 0.0),
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn a_side_in_pieces_is_one_line() {
+        let p = |x: f64| [x, 0.0, 0.0];
+        let whole: Vec<_> = [0.0, 1.0, 1.0, 2.0, 2.0, 3.0].map(p).to_vec();
+        let (a, b, c) = (
+            vec![p(0.0), p(1.0)],
+            vec![p(1.0), p(2.0)],
+            vec![p(2.0), p(3.0)],
+        );
+        let turned = |line: &[[f64; 3]]| line.iter().rev().copied().collect::<Vec<_>>();
+        assert_eq!(joined(vec![a.clone(), b.clone(), c.clone()]), whole);
+        // Out of order, reversed, empty.
+        assert_eq!(
+            joined(vec![a.clone(), c.clone(), vec![], turned(&b)]),
+            whole
+        );
+        assert_eq!(joined(vec![b, turned(&c), turned(&a)]), whole);
+        // The first piece sets the direction.
+        assert_eq!(
+            joined(vec![turned(&a), turned(&whole[2..])]),
+            turned(&whole)
+        );
+        assert_eq!(joined(vec![]), Vec::<[f64; 3]>::new());
     }
 
     #[test]

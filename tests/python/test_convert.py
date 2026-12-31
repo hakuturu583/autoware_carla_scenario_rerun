@@ -753,3 +753,40 @@ def test_a_draw_radius_leaves_out_what_is_far_from_the_ego(
     assert "/world/actors:Boxes3D:centers" in columns
     assert "/world/traffic_lights:Boxes3D:centers" not in columns
     assert "/map/lanelet2/lane_boundaries:LineStrips3D:strips" not in columns
+
+
+def test_crosswalks_are_filled(tmp_path: Path, read_rrd, rrd_columns) -> None:
+    entity = "/map/lanelet2/crosswalks:Mesh3D"
+    log = write_log(tmp_path / "c.trajectory.jsonl", v2_records(ticks=3))
+    out = tmp_path / "c.rrd"
+    # The fixture map has none.
+    acsr.convert(log, out)
+    assert f"{entity}:vertex_positions" not in rrd_columns(out)
+
+    # 6.6 m by 3.3 m.
+    crossing = """
+  <node id="101" lat="0" lon="0.0002"/><node id="102" lat="0.00006" lon="0.0002"/>
+  <node id="103" lat="0" lon="0.00023"/><node id="104" lat="0.00006" lon="0.00023"/>
+  <way id="110"><nd ref="101"/><nd ref="102"/><tag k="type" v="virtual"/></way>
+  <way id="111"><nd ref="103"/><nd ref="104"/><tag k="type" v="virtual"/></way>
+  <relation id="120">
+    <member type="way" ref="110" role="left"/><member type="way" ref="111" role="right"/>
+    <tag k="type" v="lanelet"/><tag k="subtype" v="crosswalk"/>
+  </relation>
+</osm>"""
+    osm = tmp_path / "lanelet2_map.osm"
+    osm.write_text(TEST_MAP.read_text().replace("</osm>", crossing))
+    log = write_log(tmp_path / "c.trajectory.jsonl", v2_records(osm, ticks=3))
+    acsr.convert(log, out)
+    frame = read_rrd(out, "/map/lanelet2/crosswalks", index=None)
+    corners = np.array(frame[f"{entity}:vertex_positions"][0].tolist())
+    triangles = np.array(frame[f"{entity}:triangle_indices"][0].tolist())
+    assert corners.shape == (4, 3) and triangles.shape == (2, 3)
+    assert triangles.max() == len(corners) - 1
+    # Placed by the run's offset (10, 20, 1).
+    assert np.allclose(corners.min(axis=0), [22.26 - 10, -20, -1], atol=0.05)
+    assert np.allclose(corners.max(axis=0), [25.60 - 10, 6.63 - 20, -1], atol=0.05)
+
+    # Left out when far from the ego.
+    acsr.convert(log, out, draw_radius_m=0.0)
+    assert f"{entity}:vertex_positions" not in rrd_columns(out)
