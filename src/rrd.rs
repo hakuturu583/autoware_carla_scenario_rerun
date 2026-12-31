@@ -66,7 +66,7 @@ const VEHICLE_COLOR: [u8; 3] = [64, 160, 255];
 const WALKER_COLOR: [u8; 3] = [255, 200, 0];
 const DRIVEN_PATH_COLOR: [u8; 3] = [255, 128, 0];
 const STOP_LINE_COLOR: [u8; 3] = [255, 255, 255];
-/// Dimmer than the lane lines.
+/// Dimmer than the painted lane lines.
 const CROSSWALK_COLOR: [u8; 3] = [110, 110, 110];
 const HOUSING_COLOR: [u8; 3] = [150, 150, 150];
 /// The bulbs off: red, yellow, green, dimmed.
@@ -969,6 +969,14 @@ impl Reach {
                 .windows(2)
                 .any(|q| segments_distance(a, b, q[0], q[1]) <= self.radius),
         }
+    }
+
+    /// Whether an area, given by its outline in CARLA's frame, comes within the
+    /// radius of the ego's path, or has the path inside it.
+    fn near_area(&self, outline: &[[f64; 3]]) -> bool {
+        // A path that comes near no edge crosses none: all of it is inside, or none.
+        edges(outline).any(|(a, b)| self.near_segment(*a, *b))
+            || self.path.first().is_some_and(|p| contains(outline, p))
     }
 }
 
@@ -1992,6 +2000,18 @@ fn edges(polygon: &[[f64; 3]]) -> impl Iterator<Item = (&[f64; 3], &[f64; 3])> {
     polygon.iter().zip(polygon.iter().cycle().skip(1))
 }
 
+/// Whether `p` is inside `polygon` on the ground (even-odd rule).
+fn contains(polygon: &[[f64; 3]], p: &[f64; 3]) -> bool {
+    edges(polygon)
+        .filter(|(a, b)| {
+            (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        })
+        .count()
+        % 2
+        == 1
+}
+
 /// Twice the signed area of a triangle on the ground: positive if it turns left.
 fn turn(a: &[f64; 3], b: &[f64; 3], c: &[f64; 3]) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -2081,16 +2101,22 @@ fn write_map(w: &mut Writer, map: &MapLayer<'_>, reach: Option<&Reach>) -> RrRes
     let mut corners: Vec<[f32; 3]> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
     for crosswalk in &g.crosswalks {
-        if !edges(&crosswalk.polygon).any(|(a, b)| keep(a, b)) {
+        let near = reach.is_none_or(|reach| {
+            let outline: Vec<_> = crosswalk.polygon.iter().map(carla).collect();
+            reach.near_area(&outline)
+        });
+        if !near {
+            continue;
+        }
+        // One that cannot be filled (a corner without a position) must not leave
+        // its corners in the mesh the others share.
+        let filled = triangulate(&crosswalk.polygon);
+        if filled.is_empty() {
             continue;
         }
         let first = corners.len();
         corners.extend(crosswalk.polygon.iter().map(place));
-        triangles.extend(
-            triangulate(&crosswalk.polygon)
-                .into_iter()
-                .map(|t| t.map(|i| (first + i) as u32)),
-        );
+        triangles.extend(filled.into_iter().map(|t| t.map(|i| (first + i) as u32)));
     }
     if !triangles.is_empty() {
         w.fixed(
@@ -2196,6 +2222,34 @@ mod tests {
         assert!(!reach.near_segment([8.0, 0.0, 0.0], [100.0, 0.0, 0.0]));
         assert!(reach.near_path([7.0, 0.0, 0.0]));
         assert!(!reach.near_path([7.5, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn an_area_around_the_whole_path_is_near() {
+        let reach = |path: Vec<[f64; 3]>| Reach {
+            ego: 1,
+            radius: 1.0,
+            path,
+        };
+        // An L, its notch at x > 10 and y > 10.
+        let area = [
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 20.0],
+            [0.0, 20.0],
+        ]
+        .map(|[x, y]| [x, y, 0.0]);
+        // Inside, 5 m from the nearest edge: standing, and moving.
+        assert!(reach(vec![[5.0, 5.0, 0.0]]).near_area(&area));
+        assert!(reach(vec![[5.0, 5.0, 0.0], [5.0, 15.0, 0.0]]).near_area(&area));
+        // Outside, near an edge.
+        assert!(reach(vec![[-0.5, 5.0, 0.0]]).near_area(&area));
+        // Outside, near none: beside it, and in the notch.
+        assert!(!reach(vec![[-5.0, 5.0, 0.0]]).near_area(&area));
+        assert!(!reach(vec![[15.0, 15.0, 0.0]]).near_area(&area));
+        assert!(!reach(vec![]).near_area(&area));
     }
 
     #[test]
