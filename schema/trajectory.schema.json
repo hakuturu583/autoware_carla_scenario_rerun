@@ -654,11 +654,12 @@
           "type": "number"
         },
         "role": {
-          "description": "Which list the condition is in: a pass condition ends the run passed, a fail condition failed.",
+          "description": "Which list the condition is in: a pass condition ends the run passed, a fail condition failed, an invalid condition invalid (the run did not test its scenario).",
           "type": "string",
           "enum": [
             "pass",
-            "fail"
+            "fail",
+            "invalid"
           ]
         },
         "index": {
@@ -779,7 +780,12 @@
             "ignore_leader",
             "cut_in",
             "traffic_rule",
-            "jaywalking"
+            "jaywalking",
+            "lane_change_abort",
+            "head_on",
+            "running_red_light",
+            "stop_crossing",
+            "merge"
           ]
         },
         "location": {
@@ -1186,6 +1192,14 @@
         "passed": {
           "description": "Whether the run passed.",
           "type": "boolean"
+        },
+        "verdict": {
+          "description": "`passed`, `failed` or `invalid` (an invalid condition ended the run: it did not test its scenario, so it is neither a pass nor a failure), as _result.json's `verdict` (version 2, added after the records listed in `schema_version`). Optional: a file written before it was added has none, and a reader infers an invalid run from `conditions`: the run did not pass, and a condition of the role `invalid` is satisfied.",
+          "enum": [
+            "passed",
+            "failed",
+            "invalid"
+          ]
         },
         "message": {
           "description": "Why: the deciding condition's message.",

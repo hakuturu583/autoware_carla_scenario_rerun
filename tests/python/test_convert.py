@@ -790,3 +790,97 @@ def test_crosswalks_are_filled(tmp_path: Path, read_rrd, rrd_columns) -> None:
     # Left out when far from the ego.
     acsr.convert(log, out, draw_radius_m=0.0)
     assert f"{entity}:vertex_positions" not in rrd_columns(out)
+
+
+def test_a_crosswalk_that_cannot_be_filled_leaves_no_corners(tmp_path: Path, read_rrd) -> None:
+    # Crosswalk 220's node 203 has no latitude; 120 is whole.
+    crossings = """
+  <node id="101" lat="0" lon="0.0002"/><node id="102" lat="0.00006" lon="0.0002"/>
+  <node id="103" lat="0" lon="0.00023"/><node id="104" lat="0.00006" lon="0.00023"/>
+  <node id="203" lat="" lon="0.00026"/>
+  <way id="110"><nd ref="101"/><nd ref="102"/><tag k="type" v="virtual"/></way>
+  <way id="111"><nd ref="103"/><nd ref="104"/><tag k="type" v="virtual"/></way>
+  <way id="211"><nd ref="203"/><nd ref="104"/><tag k="type" v="virtual"/></way>
+  <relation id="220">
+    <member type="way" ref="110" role="left"/><member type="way" ref="211" role="right"/>
+    <tag k="type" v="lanelet"/><tag k="subtype" v="crosswalk"/>
+  </relation>
+  <relation id="120">
+    <member type="way" ref="110" role="left"/><member type="way" ref="111" role="right"/>
+    <tag k="type" v="lanelet"/><tag k="subtype" v="crosswalk"/>
+  </relation>
+</osm>"""
+    osm = tmp_path / "lanelet2_map.osm"
+    osm.write_text(TEST_MAP.read_text().replace("</osm>", crossings))
+    log = write_log(tmp_path / "c.trajectory.jsonl", v2_records(osm, ticks=3))
+    out = tmp_path / "c.rrd"
+    acsr.convert(log, out)
+    frame = read_rrd(out, "/map/lanelet2/crosswalks", index=None)
+    entity = "/map/lanelet2/crosswalks:Mesh3D"
+    corners = np.array(frame[f"{entity}:vertex_positions"][0].tolist())
+    triangles = np.array(frame[f"{entity}:triangle_indices"][0].tolist())
+    assert corners.shape == (4, 3) and np.isfinite(corners).all()
+    assert sorted(set(triangles.flatten().tolist())) == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("parser", ["serde_json", "simd_json"])
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("recorded", [False, True])
+def test_an_invalid_condition(
+    tmp_path: Path, read_rrd, parser: str, held: bool, recorded: bool
+) -> None:
+    """It is drawn as the others are; one that held makes the run INVALID, by
+    the result's verdict or, in a log written before it had one, inferred."""
+    records = v2_records(ticks=10)
+    result = records.pop()
+    condition = {"type": "condition", "role": "invalid", "index": 0, "label": "spawn_refused"}
+    records.append({**condition, "frame": 100, "t": 0.0, "satisfied": False})
+    if held:
+        records.append({**condition, "frame": 109, "t": 0.45, "satisfied": True})
+    result["passed"] = not held
+    result["conditions"].append({"label": "invalid[0](spawn_refused)", "role": "invalid",
+                                 "condition_type": "C", "satisfied": held, "message": ""})
+    if recorded:
+        result["verdict"] = "invalid" if held else "passed"
+    log = write_log(tmp_path / "c.trajectory.jsonl", [*records, result])
+    out = tmp_path / "c.rrd"
+    # Strict: the schema knows the role and the verdict.
+    acsr.convert(log, out, strict=True, parser=parser)
+
+    values = [c[0] for c in cells(read_rrd(out, "/conditions/invalid/0"), "/conditions/invalid/0:Scalars:scalars")]
+    assert values == [0.0] * 9 + [float(held)]
+    lane = "/scenario/conditions/invalid/spawn_refused"
+    states = [c[0] for c in cells(read_rrd(out, lane), f"{lane}:StateChange:state")]
+    assert states == ["not_satisfied"] + ["satisfied"] * held
+    style = read_rrd(out, lane, index=None)
+    assert list(style[f"{lane}:StateConfiguration:labels"][0]) == ["INVALID", "not satisfied"]
+
+    verdict = "invalid" if held else "passed"
+    progress = cells(read_rrd(out, "/scenario/progress"), "/scenario/progress:StateChange:state")
+    assert [c[0] for c in progress] == ["running", verdict]
+    text = cells(read_rrd(out, "/result/log"), "/result/log:TextLog:text")[0][0]
+    assert text.startswith(f"{verdict.upper()}: ")
+
+
+def test_a_failed_run_with_an_invalid_condition_that_did_not_hold(tmp_path: Path, read_rrd) -> None:
+    records = v2_records(ticks=3)
+    records[-1]["passed"] = False
+    records[-1]["conditions"].append({"label": "invalid[0](x)", "role": "invalid", "condition_type": "C",
+                                      "satisfied": False, "message": ""})
+    out = tmp_path / "c.rrd"
+    acsr.convert(write_log(tmp_path / "c.trajectory.jsonl", records), out)
+    text = cells(read_rrd(out, "/result/log"), "/result/log:TextLog:text")[0][0]
+    assert text.startswith("FAILED: ")
+
+
+def test_every_adversity_kind_is_an_event(tmp_path: Path, read_rrd) -> None:
+    kinds = ["lane_change_abort", "head_on", "running_red_light", "stop_crossing", "merge"]
+    records = v2_records(ticks=10)
+    adversity = next(r for r in v2_records() if r["type"] == "adversity")
+    result = records.pop()
+    records += [{**adversity, "frame": 101 + i, "t": 0.05 * (i + 1), "kind": k} for i, k in enumerate(kinds)]
+    out = tmp_path / "c.rrd"
+    acsr.convert(write_log(tmp_path / "c.trajectory.jsonl", [*records, result]), out, strict=True)
+    texts = [c[0] for c in cells(read_rrd(out, "/scenario/events"), "/scenario/events:TextLog:text")]
+    for kind in kinds:
+        assert any(kind in text for text in texts), (kind, texts)

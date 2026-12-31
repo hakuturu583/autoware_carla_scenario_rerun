@@ -183,6 +183,8 @@ pub fn stem(input: &Path) -> String {
 struct ResultJson {
     passed: bool,
     #[serde(default)]
+    verdict: Option<g::ResultRecordVerdict>,
+    #[serde(default)]
     message: String,
     #[serde(default)]
     elapsed_seconds: f64,
@@ -218,6 +220,7 @@ pub fn read_result_json(path: &Path) -> Result<g::ResultRecord, Error> {
         extra: Default::default(),
         type_: serde_json::Value::String("result".into()),
         passed: r.passed,
+        verdict: r.verdict,
         message: r.message,
         elapsed_seconds: r.elapsed_seconds,
         conditions: r

@@ -28,7 +28,7 @@
 //! | `world/traffic_lights/stops` | their stop-line waypoints (static `Points3D`) |
 //! | `world/traffic_lights/stop_tags` | each stop-line waypoint's light, by name (static) |
 //! | `world/traffic_lights/states` | the state changes, `TextLog` |
-//! | `conditions/<role>/<index>` | 1 while a pass/fail condition is satisfied, 0 while not (`condition` records, carried forward) |
+//! | `conditions/<role>/<index>` | 1 while a pass, fail or invalid condition is satisfied, 0 while not (`condition` records, carried forward) |
 //! | `scenario/progress` | running, then the verdict (`StateChange`, for the state timeline view) |
 //! | `scenario/actions/<label>` | each action's lifecycle (standby, start, running, end, complete), from the `action` records (`StateChange`) |
 //! | `scenario/conditions/<role>/<label>` | satisfied / not satisfied, from the `condition` records (`StateChange`) |
@@ -66,7 +66,7 @@ const VEHICLE_COLOR: [u8; 3] = [64, 160, 255];
 const WALKER_COLOR: [u8; 3] = [255, 200, 0];
 const DRIVEN_PATH_COLOR: [u8; 3] = [255, 128, 0];
 const STOP_LINE_COLOR: [u8; 3] = [255, 255, 255];
-/// Dimmer than the lane lines.
+/// Dimmer than the painted lane lines.
 const CROSSWALK_COLOR: [u8; 3] = [110, 110, 110];
 const HOUSING_COLOR: [u8; 3] = [150, 150, 150];
 /// The bulbs off: red, yellow, green, dimmed.
@@ -76,6 +76,8 @@ const LIGHT_TAG_HEIGHT_M: f64 = 0.8;
 const RUNNING_COLOR: [u8; 3] = [64, 160, 255];
 const PASSED_COLOR: [u8; 3] = [0, 200, 80];
 const FAILED_COLOR: [u8; 3] = [230, 50, 50];
+/// An invalid run is not a failure of the ego: not red. Lighter than [`UNSATISFIED_COLOR`].
+const INVALID_COLOR: [u8; 3] = [185, 190, 200];
 const START_COLOR: [u8; 3] = [255, 200, 0];
 const END_COLOR: [u8; 3] = [255, 140, 0];
 const UNSATISFIED_COLOR: [u8; 3] = [90, 90, 90];
@@ -220,6 +222,7 @@ pub fn write(out: &Path, parsed: &Parsed, inputs: &Inputs<'_>) -> RrResult<Writt
                 let role = match r.role {
                     g::ConditionRecordRole::Pass => "pass",
                     g::ConditionRecordRole::Fail => "fail",
+                    g::ConditionRecordRole::Invalid => "invalid",
                 };
                 conditions
                     .entry((role.to_string(), r.index))
@@ -970,6 +973,14 @@ impl Reach {
                 .any(|q| segments_distance(a, b, q[0], q[1]) <= self.radius),
         }
     }
+
+    /// Whether an area, given by its outline in CARLA's frame, comes within the
+    /// radius of the ego's path, or has the path inside it.
+    fn near_area(&self, outline: &[[f64; 3]]) -> bool {
+        // A path that comes near no edge crosses none: all of it is inside, or none.
+        edges(outline).any(|(a, b)| self.near_segment(*a, *b))
+            || self.path.first().is_some_and(|p| contains(outline, p))
+    }
 }
 
 /// The distance on the ground from a point to a segment.
@@ -1679,8 +1690,24 @@ fn write_conditions(
     Ok(())
 }
 
+/// The run's verdict: the record's, or, in one written before it had any,
+/// `invalid` if the run did not pass and an invalid condition held.
+fn verdict(result: &g::ResultRecord) -> g::ResultRecordVerdict {
+    use g::ResultRecordVerdict::{Failed, Invalid, Passed};
+    let invalid = || {
+        let mut conditions = result.conditions.iter();
+        conditions.any(|c| c.role == "invalid" && c.satisfied)
+    };
+    match result.verdict {
+        Some(verdict) => verdict,
+        None if result.passed => Passed,
+        None if invalid() => Invalid,
+        None => Failed,
+    }
+}
+
 fn write_result(w: &mut Writer, ticks: &Ticks, result: &g::ResultRecord) -> RrResult<()> {
-    let verdict = if result.passed { "PASSED" } else { "FAILED" };
+    let verdict = verdict(result).to_string().to_uppercase();
     let mut md = format!(
         "# {verdict}\n\n{}\n\nElapsed: {:.2} s (simulated)\n\n| role | condition | satisfied | message |\n|---|---|---|---|\n",
         result.message, result.elapsed_seconds
@@ -1753,15 +1780,15 @@ fn write_progress(w: &mut Writer, ticks: &Ticks, result: Option<&g::ResultRecord
     };
     let (mut frames, mut times, mut states) = (vec![first], vec![t0], vec!["running".to_string()]);
     if let Some(result) = result {
-        let verdict = if result.passed { "passed" } else { "failed" };
+        let verdict = verdict(result).to_string();
         // At the last tick: the run's verdict is what its end decided.
         let (frame, t) = (*ticks.frame.last().unwrap(), *ticks.t.last().unwrap());
         if frame == first {
-            states[0] = verdict.to_string();
+            states[0] = verdict;
         } else {
             frames.push(frame);
             times.push(t);
-            states.push(verdict.to_string());
+            states.push(verdict);
         }
     }
     write_states(
@@ -1771,6 +1798,7 @@ fn write_progress(w: &mut Writer, ticks: &Ticks, result: Option<&g::ResultRecord
             ("running", "running".into(), RUNNING_COLOR),
             ("passed", "PASSED".into(), PASSED_COLOR),
             ("failed", "FAILED".into(), FAILED_COLOR),
+            ("invalid", "INVALID".into(), INVALID_COLOR),
         ],
         &frames,
         &times,
@@ -1881,8 +1909,9 @@ fn lane_names(items: Vec<(String, &str, String)>) -> Vec<String> {
         .collect()
 }
 
-/// Each pass/fail condition's state as the run checked it: a pass condition
-/// satisfied is green, a fail condition satisfied red.
+/// Each condition's state as the run checked it: a pass condition satisfied is
+/// green, a fail condition satisfied red, an invalid condition satisfied
+/// `INVALID`, in light grey.
 fn write_condition_states(
     w: &mut Writer,
     conditions: &BTreeMap<(String, u64), Vec<&g::ConditionRecord>>,
@@ -1900,10 +1929,10 @@ fn write_condition_states(
             .collect(),
     );
     for (((role, _), records), lane) in conditions.iter().zip(&lanes) {
-        let satisfied = if role == "fail" {
-            FAILED_COLOR
-        } else {
-            PASSED_COLOR
+        let (label, color) = match role.as_str() {
+            "fail" => ("satisfied", FAILED_COLOR),
+            "invalid" => ("INVALID", INVALID_COLOR),
+            _ => ("satisfied", PASSED_COLOR),
         };
         let (mut frames, mut times, mut states) = (Vec::new(), Vec::new(), Vec::new());
         for r in records {
@@ -1925,7 +1954,7 @@ fn write_condition_states(
             w,
             &format!("scenario/conditions/{lane}"),
             &[
-                ("satisfied", "satisfied".into(), satisfied),
+                ("satisfied", label.into(), color),
                 ("not_satisfied", "not satisfied".into(), UNSATISFIED_COLOR),
             ],
             &frames,
@@ -1990,6 +2019,18 @@ fn write_light_states(
 /// The edges of a polygon, including the closing one.
 fn edges(polygon: &[[f64; 3]]) -> impl Iterator<Item = (&[f64; 3], &[f64; 3])> {
     polygon.iter().zip(polygon.iter().cycle().skip(1))
+}
+
+/// Whether `p` is inside `polygon` on the ground (even-odd rule).
+fn contains(polygon: &[[f64; 3]], p: &[f64; 3]) -> bool {
+    edges(polygon)
+        .filter(|(a, b)| {
+            (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        })
+        .count()
+        % 2
+        == 1
 }
 
 /// Twice the signed area of a triangle on the ground: positive if it turns left.
@@ -2081,16 +2122,22 @@ fn write_map(w: &mut Writer, map: &MapLayer<'_>, reach: Option<&Reach>) -> RrRes
     let mut corners: Vec<[f32; 3]> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
     for crosswalk in &g.crosswalks {
-        if !edges(&crosswalk.polygon).any(|(a, b)| keep(a, b)) {
+        let near = reach.is_none_or(|reach| {
+            let outline: Vec<_> = crosswalk.polygon.iter().map(carla).collect();
+            reach.near_area(&outline)
+        });
+        if !near {
+            continue;
+        }
+        // One that cannot be filled (a corner without a position) must not leave
+        // its corners in the mesh the others share.
+        let filled = triangulate(&crosswalk.polygon);
+        if filled.is_empty() {
             continue;
         }
         let first = corners.len();
         corners.extend(crosswalk.polygon.iter().map(place));
-        triangles.extend(
-            triangulate(&crosswalk.polygon)
-                .into_iter()
-                .map(|t| t.map(|i| (first + i) as u32)),
-        );
+        triangles.extend(filled.into_iter().map(|t| t.map(|i| (first + i) as u32)));
     }
     if !triangles.is_empty() {
         w.fixed(
@@ -2196,6 +2243,34 @@ mod tests {
         assert!(!reach.near_segment([8.0, 0.0, 0.0], [100.0, 0.0, 0.0]));
         assert!(reach.near_path([7.0, 0.0, 0.0]));
         assert!(!reach.near_path([7.5, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn an_area_around_the_whole_path_is_near() {
+        let reach = |path: Vec<[f64; 3]>| Reach {
+            ego: 1,
+            radius: 1.0,
+            path,
+        };
+        // An L, its notch at x > 10 and y > 10.
+        let area = [
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 20.0],
+            [0.0, 20.0],
+        ]
+        .map(|[x, y]| [x, y, 0.0]);
+        // Inside, 5 m from the nearest edge: standing, and moving.
+        assert!(reach(vec![[5.0, 5.0, 0.0]]).near_area(&area));
+        assert!(reach(vec![[5.0, 5.0, 0.0], [5.0, 15.0, 0.0]]).near_area(&area));
+        // Outside, near an edge.
+        assert!(reach(vec![[-0.5, 5.0, 0.0]]).near_area(&area));
+        // Outside, near none: beside it, and in the notch.
+        assert!(!reach(vec![[-5.0, 5.0, 0.0]]).near_area(&area));
+        assert!(!reach(vec![[15.0, 15.0, 0.0]]).near_area(&area));
+        assert!(!reach(vec![]).near_area(&area));
     }
 
     #[test]

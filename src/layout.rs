@@ -6,7 +6,7 @@
 //! | view | what |
 //! |---|---|
 //! | `Ego` (3D) | the scene from behind the ego, following it (origin `world/ego/pose`) |
-//! | `Conditions` (state timeline) | `scenario/conditions/**`: when each pass/fail condition held |
+//! | `Conditions` (state timeline) | `scenario/conditions/**`: when each pass, fail and invalid condition held |
 //! | `Actions` (state timeline) | `scenario/actions/**`: when each action started, ran and ended; with plans, `scenario/turn_indicator` too |
 //!
 //! A run with a driver policy's plans (`plan` records) gets a second column:

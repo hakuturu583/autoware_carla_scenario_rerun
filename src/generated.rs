@@ -409,6 +409,16 @@ pub enum AdversityRecordKind {
     TrafficRule,
     #[serde(rename = "jaywalking")]
     Jaywalking,
+    #[serde(rename = "lane_change_abort")]
+    LaneChangeAbort,
+    #[serde(rename = "head_on")]
+    HeadOn,
+    #[serde(rename = "running_red_light")]
+    RunningRedLight,
+    #[serde(rename = "stop_crossing")]
+    StopCrossing,
+    #[serde(rename = "merge")]
+    Merge,
 }
 impl ::std::fmt::Display for AdversityRecordKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -418,6 +428,11 @@ impl ::std::fmt::Display for AdversityRecordKind {
             Self::CutIn => f.write_str("cut_in"),
             Self::TrafficRule => f.write_str("traffic_rule"),
             Self::Jaywalking => f.write_str("jaywalking"),
+            Self::LaneChangeAbort => f.write_str("lane_change_abort"),
+            Self::HeadOn => f.write_str("head_on"),
+            Self::RunningRedLight => f.write_str("running_red_light"),
+            Self::StopCrossing => f.write_str("stop_crossing"),
+            Self::Merge => f.write_str("merge"),
         }
     }
 }
@@ -432,6 +447,11 @@ impl ::std::str::FromStr for AdversityRecordKind {
             "cut_in" => Ok(Self::CutIn),
             "traffic_rule" => Ok(Self::TrafficRule),
             "jaywalking" => Ok(Self::Jaywalking),
+            "lane_change_abort" => Ok(Self::LaneChangeAbort),
+            "head_on" => Ok(Self::HeadOn),
+            "running_red_light" => Ok(Self::RunningRedLight),
+            "stop_crossing" => Ok(Self::StopCrossing),
+            "merge" => Ok(Self::Merge),
             _ => Err("invalid value".into()),
         }
     }
@@ -663,7 +683,7 @@ pub struct ConditionRecord {
     pub index: u64,
     ///The condition's label, as the scenario named it.
     pub label: ::std::string::String,
-    ///Which list the condition is in: a pass condition ends the run passed, a fail condition failed.
+    ///Which list the condition is in: a pass condition ends the run passed, a fail condition failed, an invalid condition invalid (the run did not test its scenario).
     pub role: ConditionRecordRole,
     ///Whether its check() reported it satisfied on that tick.
     pub satisfied: bool,
@@ -674,7 +694,7 @@ pub struct ConditionRecord {
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
-///Which list the condition is in: a pass condition ends the run passed, a fail condition failed.
+///Which list the condition is in: a pass condition ends the run passed, a fail condition failed, an invalid condition invalid (the run did not test its scenario).
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -692,12 +712,15 @@ pub enum ConditionRecordRole {
     Pass,
     #[serde(rename = "fail")]
     Fail,
+    #[serde(rename = "invalid")]
+    Invalid,
 }
 impl ::std::fmt::Display for ConditionRecordRole {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Pass => f.write_str("pass"),
             Self::Fail => f.write_str("fail"),
+            Self::Invalid => f.write_str("invalid"),
         }
     }
 }
@@ -709,6 +732,7 @@ impl ::std::str::FromStr for ConditionRecordRole {
         match value {
             "pass" => Ok(Self::Pass),
             "fail" => Ok(Self::Fail),
+            "invalid" => Ok(Self::Invalid),
             _ => Err("invalid value".into()),
         }
     }
@@ -1086,8 +1110,70 @@ pub struct ResultRecord {
     pub passed: bool,
     #[serde(rename = "type")]
     pub type_: ::serde_json::Value,
+    ///`passed`, `failed` or `invalid` (an invalid condition ended the run: it did not test its scenario, so it is neither a pass nor a failure), as _result.json's `verdict` (version 2, added after the records listed in `schema_version`). Optional: a file written before it was added has none, and a reader infers an invalid run from `conditions`: the run did not pass, and a condition of the role `invalid` is satisfied.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub verdict: ::std::option::Option<ResultRecordVerdict>,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`passed`, `failed` or `invalid` (an invalid condition ended the run: it did not test its scenario, so it is neither a pass nor a failure), as _result.json's `verdict` (version 2, added after the records listed in `schema_version`). Optional: a file written before it was added has none, and a reader infers an invalid run from `conditions`: the run did not pass, and a condition of the role `invalid` is satisfied.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum ResultRecordVerdict {
+    #[serde(rename = "passed")]
+    Passed,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "invalid")]
+    Invalid,
+}
+impl ::std::fmt::Display for ResultRecordVerdict {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Passed => f.write_str("passed"),
+            Self::Failed => f.write_str("failed"),
+            Self::Invalid => f.write_str("invalid"),
+        }
+    }
+}
+impl ::std::str::FromStr for ResultRecordVerdict {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "passed" => Ok(Self::Passed),
+            "failed" => Ok(Self::Failed),
+            "invalid" => Ok(Self::Invalid),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ResultRecordVerdict {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ResultRecordVerdict {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///[r, g, b], each 0-255.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
