@@ -28,7 +28,7 @@
 //! | `world/traffic_lights/stops` | their stop-line waypoints (static `Points3D`) |
 //! | `world/traffic_lights/stop_tags` | each stop-line waypoint's light, by name (static) |
 //! | `world/traffic_lights/states` | the state changes, `TextLog` |
-//! | `conditions/<role>/<index>` | 1 while a pass/fail condition is satisfied, 0 while not (`condition` records, carried forward) |
+//! | `conditions/<role>/<index>` | 1 while a pass, fail or invalid condition is satisfied, 0 while not (`condition` records, carried forward) |
 //! | `scenario/progress` | running, then the verdict (`StateChange`, for the state timeline view) |
 //! | `scenario/actions/<label>` | each action's lifecycle (standby, start, running, end, complete), from the `action` records (`StateChange`) |
 //! | `scenario/conditions/<role>/<label>` | satisfied / not satisfied, from the `condition` records (`StateChange`) |
@@ -76,6 +76,8 @@ const LIGHT_TAG_HEIGHT_M: f64 = 0.8;
 const RUNNING_COLOR: [u8; 3] = [64, 160, 255];
 const PASSED_COLOR: [u8; 3] = [0, 200, 80];
 const FAILED_COLOR: [u8; 3] = [230, 50, 50];
+/// An invalid run is not a failure of the ego: not red. Lighter than [`UNSATISFIED_COLOR`].
+const INVALID_COLOR: [u8; 3] = [185, 190, 200];
 const START_COLOR: [u8; 3] = [255, 200, 0];
 const END_COLOR: [u8; 3] = [255, 140, 0];
 const UNSATISFIED_COLOR: [u8; 3] = [90, 90, 90];
@@ -220,6 +222,7 @@ pub fn write(out: &Path, parsed: &Parsed, inputs: &Inputs<'_>) -> RrResult<Writt
                 let role = match r.role {
                     g::ConditionRecordRole::Pass => "pass",
                     g::ConditionRecordRole::Fail => "fail",
+                    g::ConditionRecordRole::Invalid => "invalid",
                 };
                 conditions
                     .entry((role.to_string(), r.index))
@@ -1687,8 +1690,24 @@ fn write_conditions(
     Ok(())
 }
 
+/// The run's verdict: the record's, or, in one written before it had any,
+/// `invalid` if the run did not pass and an invalid condition held.
+fn verdict(result: &g::ResultRecord) -> g::ResultRecordVerdict {
+    use g::ResultRecordVerdict::{Failed, Invalid, Passed};
+    let invalid = || {
+        let mut conditions = result.conditions.iter();
+        conditions.any(|c| c.role == "invalid" && c.satisfied)
+    };
+    match result.verdict {
+        Some(verdict) => verdict,
+        None if result.passed => Passed,
+        None if invalid() => Invalid,
+        None => Failed,
+    }
+}
+
 fn write_result(w: &mut Writer, ticks: &Ticks, result: &g::ResultRecord) -> RrResult<()> {
-    let verdict = if result.passed { "PASSED" } else { "FAILED" };
+    let verdict = verdict(result).to_string().to_uppercase();
     let mut md = format!(
         "# {verdict}\n\n{}\n\nElapsed: {:.2} s (simulated)\n\n| role | condition | satisfied | message |\n|---|---|---|---|\n",
         result.message, result.elapsed_seconds
@@ -1761,15 +1780,15 @@ fn write_progress(w: &mut Writer, ticks: &Ticks, result: Option<&g::ResultRecord
     };
     let (mut frames, mut times, mut states) = (vec![first], vec![t0], vec!["running".to_string()]);
     if let Some(result) = result {
-        let verdict = if result.passed { "passed" } else { "failed" };
+        let verdict = verdict(result).to_string();
         // At the last tick: the run's verdict is what its end decided.
         let (frame, t) = (*ticks.frame.last().unwrap(), *ticks.t.last().unwrap());
         if frame == first {
-            states[0] = verdict.to_string();
+            states[0] = verdict;
         } else {
             frames.push(frame);
             times.push(t);
-            states.push(verdict.to_string());
+            states.push(verdict);
         }
     }
     write_states(
@@ -1779,6 +1798,7 @@ fn write_progress(w: &mut Writer, ticks: &Ticks, result: Option<&g::ResultRecord
             ("running", "running".into(), RUNNING_COLOR),
             ("passed", "PASSED".into(), PASSED_COLOR),
             ("failed", "FAILED".into(), FAILED_COLOR),
+            ("invalid", "INVALID".into(), INVALID_COLOR),
         ],
         &frames,
         &times,
@@ -1889,8 +1909,9 @@ fn lane_names(items: Vec<(String, &str, String)>) -> Vec<String> {
         .collect()
 }
 
-/// Each pass/fail condition's state as the run checked it: a pass condition
-/// satisfied is green, a fail condition satisfied red.
+/// Each condition's state as the run checked it: a pass condition satisfied is
+/// green, a fail condition satisfied red, an invalid condition satisfied
+/// `INVALID`, in light grey.
 fn write_condition_states(
     w: &mut Writer,
     conditions: &BTreeMap<(String, u64), Vec<&g::ConditionRecord>>,
@@ -1908,10 +1929,10 @@ fn write_condition_states(
             .collect(),
     );
     for (((role, _), records), lane) in conditions.iter().zip(&lanes) {
-        let satisfied = if role == "fail" {
-            FAILED_COLOR
-        } else {
-            PASSED_COLOR
+        let (label, color) = match role.as_str() {
+            "fail" => ("satisfied", FAILED_COLOR),
+            "invalid" => ("INVALID", INVALID_COLOR),
+            _ => ("satisfied", PASSED_COLOR),
         };
         let (mut frames, mut times, mut states) = (Vec::new(), Vec::new(), Vec::new());
         for r in records {
@@ -1933,7 +1954,7 @@ fn write_condition_states(
             w,
             &format!("scenario/conditions/{lane}"),
             &[
-                ("satisfied", "satisfied".into(), satisfied),
+                ("satisfied", label.into(), color),
                 ("not_satisfied", "not satisfied".into(), UNSATISFIED_COLOR),
             ],
             &frames,
